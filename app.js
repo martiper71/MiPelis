@@ -263,8 +263,16 @@ async function cargarMisPeliculas() {
             sort: '-created',
         });
 
-        // Asegurar orden descendente por fecha de creación (más reciente primero)
-        records.sort((a, b) => new Date(b.created) - new Date(a.created));
+        // Orden descendente (más reciente primero):
+        // - Pendientes: por fecha de creación
+        // - Vistas (Casa / Cine): por fecha en que se marcaron como vistas
+        //   (fecha_vista; si no existe, se usa 'updated' como aproximación)
+        const fechaOrden = r => {
+            const estado = r.estado || 'Pendiente';
+            const f = estado === 'Pendiente' ? r.created : (r.fecha_vista || r.updated || r.created);
+            return new Date(String(f).replace(' ', 'T')).getTime() || 0;
+        };
+        records.sort((a, b) => fechaOrden(b) - fechaOrden(a));
 
         const countPendiente = records.filter(r => (r.estado || 'Pendiente') === 'Pendiente').length;
         const countCasa = records.filter(r => r.estado === 'En casa').length;
@@ -580,6 +588,11 @@ async function cambiarEstado(nuevoEstado) {
 
     try {
         const data = { estado: nuevoEstado };
+
+        // Guardar el momento en que se marca como vista (para ordenar las listas)
+        if (nuevoEstado === 'En casa' || nuevoEstado === 'En el cine') {
+            data.fecha_vista = new Date().toISOString().replace('T', ' ');
+        }
 
         // Incrementar contadores si se marca como vista
         if (nuevoEstado === 'En casa') {
