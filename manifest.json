@@ -2,20 +2,28 @@
     "name": "MisPelis",
     "short_name": "MisPelis",
     "description": "Tu colección personal de películas",
-    "start_url": "./index.html",
+    "start_url": "/pelis/index.html",
     "display": "standalone",
     "background_color": "#0f172a",
     "theme_color": "#6366f1",
     "icons": [
         {
-            "src": "icono.png",
+            "src": "icon-192.png?v=2",
             "sizes": "192x192",
-            "type": "image/png"
+            "type": "image/png",
+            "purpose": "any"
         },
         {
-            "src": "icono.png",
+            "src": "icon-512.png?v=2",
             "sizes": "512x512",
-            "type": "image/png"
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icon-maskable-512.png?v=2",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
         }
     ]
 }

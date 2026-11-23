@@ -1,11 +1,14 @@
-const CACHE_NAME = 'mis-pelis-v4';
+const CACHE_NAME = 'mis-pelis-v7';
 const ASSETS = [
     './',
     './index.html',
     './style.css',
     './app.js',
     './config.js',
-    './icono.png',
+    './icon-192.png',
+    './icon-512.png',
+    './icon-maskable-512.png',
+    './apple-touch-icon.png',
     './manifest.json'
 ];
 
