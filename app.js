@@ -17,6 +17,7 @@ let syncQueue = Promise.resolve(); // Cola de promesas secuencial
 let pendingRecords = 0; // Contador de peticiones activas
 let ratingSeleccionado = 0;
 let pestañaActiva = 'pendiente'; // Pestaña activa inicial
+let misPeliculas = []; // Última carga de la colección (para las estadísticas)
 
 // Una película vista puede estar a la vez «En casa» y «En el cine» (como en MiDVDPedia):
 // 'estado' guarda solo un valor, así que también cuentan los visionados num_casa / num_cine.
@@ -36,9 +37,180 @@ function vistaEnCasa(r) {
 function vistaEnCine(r) {
     return estadoDe(r) !== 'Pendiente' && vecesEnCine(r) > 0;
 }
-// Etiqueta con el nº de visionados cuando es más de uno: «CASA ×2»
-function etiquetaVeces(texto, veces) {
-    return veces > 1 ? `${texto} ×${veces}` : texto;
+// --- PIEZAS DE INTERFAZ ---
+
+// Icono SVG del sprite de index.html (<symbol id="i-nombre">)
+function icono(nombre, clase = '') {
+    return `<svg class="icon ${clase}" aria-hidden="true"><use href="#i-${nombre}"/></svg>`;
+}
+
+function escaparHtml(texto) {
+    return String(texto ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Carátula de reserva, sin servicios externos: degradado con la inicial del título
+function posterVacio(titulo) {
+    const inicial = escaparHtml((String(titulo || '').trim()[0] || '?').toUpperCase());
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 750"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0e7ff"/><stop offset="1" stop-color="#f1f5f9"/></linearGradient></defs><rect width="500" height="750" fill="url(#g)"/><text x="250" y="450" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="220" font-weight="800" fill="#a5b4fc">${inicial}</text></svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+// Pone la carátula en un <img>; si no hay o no carga, la de reserva
+function prepararPoster(img, src, titulo) {
+    img.onerror = () => { img.onerror = null; img.src = posterVacio(titulo); };
+    img.src = src || posterVacio(titulo);
+}
+
+// Tarjeta de película: carátula, título y año, con un chip opcional sobre la carátula
+// chip: { clase, icono, texto }
+function crearTarjeta({ poster, titulo, año, chip, alPulsar }) {
+    const card = crearEl('div', 'card entrando');
+    // La animación de entrada solo la primera vez: si la tarjeta se reutiliza al refrescar, no se repite
+    card.addEventListener('animationend', () => card.classList.remove('entrando'), { once: true });
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', año ? `${titulo} (${año})` : titulo);
+    card.addEventListener('click', alPulsar);
+    card.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            alPulsar();
+        }
+    });
+
+    const marco = crearEl('div', 'card-poster');
+    const img = document.createElement('img');
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    prepararPoster(img, poster, titulo);
+    marco.appendChild(img);
+    if (chip) {
+        const etiqueta = crearEl('span', `card-chip ${chip.clase}`);
+        etiqueta.innerHTML = (chip.icono ? icono(chip.icono) : '') + escaparHtml(chip.texto);
+        marco.appendChild(etiqueta);
+    }
+    card.appendChild(marco);
+
+    const info = crearEl('div', 'card-info');
+    info.appendChild(crearEl('div', 'card-title', titulo || ''));
+    info.appendChild(crearEl('div', 'card-year', año || ''));
+    card.appendChild(info);
+    return card;
+}
+
+// Tarjetas grises animadas mientras se carga una rejilla
+function mostrarEsqueletos(grid, n = 12) {
+    grid.innerHTML = Array.from({ length: n }, () =>
+        '<div class="card skeleton" aria-hidden="true"><div class="card-poster"></div><div class="skeleton-line"></div><div class="skeleton-line short"></div></div>'
+    ).join('');
+}
+
+// Pinta una rejilla reutilizando las tarjetas que ya estaban con la misma clave, para que al
+// refrescar no parpadee: solo se crean (y se animan) las nuevas o las que han cambiado.
+// elementos: [{ clave, crear }]
+function pintarRejilla(grid, elementos) {
+    const previas = new Map();
+    grid.querySelectorAll(':scope > .card[data-clave]').forEach(c => previas.set(c.dataset.clave, c));
+    const tarjetas = elementos.map(({ clave, crear }) => {
+        let card = previas.get(clave);
+        if (!card) {
+            card = crear();
+            card.dataset.clave = clave;
+        }
+        return card;
+    });
+    grid.replaceChildren(...tarjetas);
+}
+
+function mensajeEnRejilla(grid, texto) {
+    grid.innerHTML = '';
+    grid.appendChild(crearEl('p', 'grid-message', texto));
+}
+
+// Aviso breve abajo (sustituye a alert). tipo: 'info' | 'ok' | 'error'
+let avisoTimer = null;
+function aviso(texto, tipo = 'info') {
+    const toast = document.getElementById('toast');
+    const iconos = { ok: 'check', error: 'alert', info: 'info' };
+    toast.className = `toast toast-${tipo}`;
+    toast.innerHTML = icono(iconos[tipo] || 'info');
+    toast.appendChild(crearEl('span', '', texto));
+    void toast.offsetWidth; // reinicia la transición si ya estaba visible
+    toast.classList.add('visible');
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(() => toast.classList.remove('visible'), tipo === 'error' ? 5000 : 3000);
+}
+
+// Confirmación con el estilo de la app (sustituye a confirm). Devuelve una promesa con true/false.
+function confirmar(mensaje, { aceptar = 'Aceptar', peligro = false } = {}) {
+    return new Promise(resolve => {
+        const modal = document.getElementById('confirmModal');
+        const ok = document.getElementById('confirmOk');
+        const cancelar = document.getElementById('confirmCancel');
+        document.getElementById('confirmText').textContent = mensaje;
+        ok.textContent = aceptar;
+        ok.classList.toggle('btn-peligro', peligro);
+
+        const cerrar = valor => {
+            modal.classList.remove('visible');
+            ok.onclick = cancelar.onclick = modal.onclick = null;
+            document.removeEventListener('keydown', alPulsarTecla);
+            resolve(valor);
+        };
+        const alPulsarTecla = e => { if (e.key === 'Escape') cerrar(false); };
+        ok.onclick = () => cerrar(true);
+        cancelar.onclick = () => cerrar(false);
+        modal.onclick = e => { if (e.target === modal) cerrar(false); };
+        document.addEventListener('keydown', alPulsarTecla);
+
+        modal.classList.add('visible');
+        ok.focus();
+    });
+}
+
+// 8.234 → '8.2' (vacío si no hay nota)
+function formatoNota(valor) {
+    const n = Number(valor);
+    return n > 0 ? n.toFixed(1) : '';
+}
+
+// 166 → '2 h 46 min'
+function formatoDuracion(minutos) {
+    const h = Math.floor(minutos / 60), m = minutos % 60;
+    return h > 0 ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
+}
+
+// Día local (AAAA-MM-DD) de una fecha de PocketBase o de un Date
+function fechaLocal(valor) {
+    const d = valor instanceof Date ? valor : new Date(String(valor || '').replace(' ', 'T'));
+    if (isNaN(d.getTime())) return '';
+    const dos = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+}
+
+// Historial de visionados [{fecha: 'AAAA-MM-DD', tipo: 'En casa' | 'En el cine'}].
+// Sale del campo JSON 'visionados'; los visionados que cuentan num_casa / num_cine
+// pero no están en el historial se ponen en la fecha del último (fecha_vista).
+function visionadosDe(r) {
+    if (estadoDe(r) === 'Pendiente') return [];
+    const lista = (Array.isArray(r.visionados) ? r.visionados : [])
+        .filter(v => v && v.fecha && (v.tipo === 'En casa' || v.tipo === 'En el cine'))
+        .map(v => ({ fecha: String(v.fecha).slice(0, 10), tipo: v.tipo, ...(v.aprox ? { aprox: true } : {}) }));
+    // Los que no tienen fecha propia quedan marcados como aproximados
+    const fechaUltimo = fechaLocal(r.fecha_vista || r.updated || r.created);
+    [['En casa', vecesEnCasa(r)], ['En el cine', vecesEnCine(r)]].forEach(([tipo, veces]) => {
+        const faltan = veces - lista.filter(v => v.tipo === tipo).length;
+        for (let i = 0; i < faltan && fechaUltimo; i++) lista.push({ fecha: fechaUltimo, tipo, aprox: true });
+    });
+    return lista.sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+// 'AAAA-MM-DD' → '18 de septiembre de 2021'
+function fechaLarga(fecha) {
+    const [año, mes, dia] = String(fecha).split('-').map(Number);
+    if (!año || !mes || mes > 12 || !dia) return 'Fecha desconocida';
+    return `${dia} de ${MESES[mes - 1].toLowerCase()} de ${año}`;
 }
 
 function initStars() {
@@ -91,7 +263,7 @@ async function login() {
         await pb.collection('users').authWithPassword(email, pass);
         updateAuthUI();
     } catch (e) {
-        alert("Error: " + e.message);
+        aviso("No se pudo iniciar sesión: " + e.message, 'error');
         // Restaurar estado si falla
         btn.disabled = false;
         btn.innerText = "Entrar";
@@ -117,7 +289,7 @@ async function registrarUsuario() {
     const loading = document.getElementById('regLoading');
 
     if (!email || !pass || pass !== confirm) {
-        alert("Por favor, rellena todos los campos correctamente.");
+        aviso("Rellena todos los campos y comprueba que las contraseñas coinciden.", 'error');
         return;
     }
 
@@ -133,10 +305,10 @@ async function registrarUsuario() {
             passwordConfirm: confirm,
             emailVisibility: true
         });
-        alert("¡Cuenta creada! Ya puedes iniciar sesión.");
+        aviso("¡Cuenta creada! Ya puedes iniciar sesión.", 'ok');
         mostrarPantalla('cardLogin');
     } catch (e) {
-        alert("Error al registrar: " + e.message);
+        aviso("Error al registrar: " + e.message, 'error');
     } finally {
         // Restaurar estado
         btn.disabled = false;
@@ -148,36 +320,20 @@ async function registrarUsuario() {
 async function solicitarReseteo() {
     const email = document.getElementById('resetEmail').value;
     if (!email) {
-        alert("Por favor, introduce tu email.");
+        aviso("Introduce tu email.", 'error');
         return;
     }
     try {
         await pb.collection('users').requestPasswordReset(email);
-        alert("Si el email existe en nuestra base, recibirás un mensaje de recuperación.");
+        aviso("Si el email existe, recibirás un mensaje para recuperar tu acceso.", 'ok');
         mostrarPantalla('cardLogin');
     } catch (e) {
-        alert("Error: " + e.message);
+        aviso("Error: " + e.message, 'error');
     }
 }
 
 function mostrarAvisoGuardado(texto) {
-    const statusBadge = document.querySelector('#detailBody .status-badge');
-    if (statusBadge) {
-        const originalText = statusBadge.innerText;
-        const originalClass = statusBadge.className;
-        statusBadge.innerText = texto || "✓ GUARDADO";
-        statusBadge.style.backgroundColor = "#22c55e"; // Verde éxito
-        statusBadge.style.color = "white";
-
-        setTimeout(() => {
-            if (peliculaActual) {
-                statusBadge.innerText = peliculaActual.estado.toUpperCase();
-                statusBadge.className = originalClass;
-                statusBadge.style.backgroundColor = ""; // Volver al CSS
-                statusBadge.style.color = "";
-            }
-        }, 1500);
-    }
+    aviso(texto || 'Guardado', 'ok');
 }
 
 function cambiarPestaña(tabName) {
@@ -220,7 +376,7 @@ async function cargarTendenciasTMDB(forzar = false) {
     if (tendenciasCargadas && !forzar && gridPopulares.children.length > 0) return;
 
     try {
-        gridPopulares.innerHTML = '<p style="text-align:center; grid-column: 1/-1; color: var(--text-muted); padding: 30px;">Cargando películas populares...</p>';
+        if (!tendenciasCargadas) mostrarEsqueletos(gridPopulares, 12);
         const res = await fetch(`https://api.themoviedb.org/3/trending/movie/week?api_key=${API_KEY}&language=es-ES`);
         const data = await res.json();
 
@@ -235,39 +391,35 @@ async function cargarTendenciasTMDB(forzar = false) {
             } catch (err) {}
         }
 
-        gridPopulares.innerHTML = '';
         if (data.results && data.results.length > 0) {
-            data.results.slice(0, 18).forEach(pelicula => {
+            pintarRejilla(gridPopulares, data.results.slice(0, 18).map(pelicula => {
                 const yaEnLista = idsEnColeccion.has(String(pelicula.id));
-                const poster = pelicula.poster_path
-                    ? `https://image.tmdb.org/t/p/w500${pelicula.poster_path}`
-                    : 'https://via.placeholder.com/500x750?text=No+Image';
-                const year = pelicula.release_date ? pelicula.release_date.split('-')[0] : 'Sin fecha';
-
-                const card = document.createElement('div');
-                card.className = 'card';
-                card.onclick = () => mostrarDetalle(pelicula, yaEnLista);
-
-                card.innerHTML = `
-                    ${yaEnLista ? '<div class="card-tmdb-status tmdb-status-returning" style="background: #6366f1; color: white;">EN TU LISTA</div>' : ''}
-                    <img src="${poster}" alt="${pelicula.title}">
-                    <div class="card-info">
-                        <div class="card-title">${pelicula.title || pelicula.name}</div>
-                        <div class="card-year">${year}</div>
-                    </div>
-                `;
-                gridPopulares.appendChild(card);
-            });
+                return { clave: `${pelicula.id}:${yaEnLista ? 1 : 0}`, crear: () => crearTarjetaTMDB(pelicula, yaEnLista) };
+            }));
             tendenciasCargadas = true;
-        } else {
-            gridPopulares.innerHTML = '<p style="text-align:center; grid-column: 1/-1;">No se pudieron cargar sugerencias.</p>';
+        } else if (!tendenciasCargadas) {
+            mensajeEnRejilla(gridPopulares, 'No se pudieron cargar sugerencias.');
         }
     } catch (e) {
         console.error("Error al cargar tendencias:", e);
-        gridPopulares.innerHTML = '';
+        // Si ya había populares en pantalla, se dejan
+        if (!tendenciasCargadas) mensajeEnRejilla(gridPopulares, 'No se pudieron cargar las películas populares.');
     }
 }
 
+// Tarjeta de un resultado de TMDB (populares o búsqueda)
+function crearTarjetaTMDB(pelicula, yaEnLista) {
+    return crearTarjeta({
+        poster: pelicula.poster_path ? `https://image.tmdb.org/t/p/w342${pelicula.poster_path}` : '',
+        titulo: pelicula.title || pelicula.name,
+        año: pelicula.release_date ? pelicula.release_date.split('-')[0] : 'Sin fecha',
+        chip: yaEnLista ? { clase: 'chip-arriba chip-lista', icono: 'check', texto: 'En tu lista' } : null,
+        alPulsar: () => mostrarDetalle(pelicula, yaEnLista)
+    });
+}
+
+let coleccionCargada = false;
+let huellaColeccion = null; // datos de la última carga pintada, para no repintar si no cambian
 async function cargarMisPeliculas() {
     if (!pb.authStore.isValid) return;
 
@@ -275,16 +427,21 @@ async function cargarMisPeliculas() {
     const gridCasa = document.getElementById('gridCasa');
     const gridCine = document.getElementById('gridCine');
 
-    // Limpiar grids
-    [gridPendiente, gridCasa, gridCine].forEach(g => {
-        if (g) g.innerHTML = '';
-    });
+    const grids = [gridPendiente, gridCasa, gridCine].filter(Boolean);
+    // La primera vez, tarjetas de carga; al refrescar se deja lo que hay hasta tener los datos
+    if (!coleccionCargada) grids.forEach(g => mostrarEsqueletos(g, 6));
 
     try {
         const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
             filter: `user = "${pb.authStore.model.id}"`,
             sort: '-created',
         });
+        // Si nada ha cambiado desde la última vez (p. ej. al cerrar una ficha sin tocar nada),
+        // no se toca la pantalla
+        const huella = JSON.stringify(records);
+        if (huella === huellaColeccion) return;
+        huellaColeccion = huella;
+        coleccionCargada = true;
 
         // Orden descendente (más reciente primero):
         // - Pendientes: por fecha de creación
@@ -296,6 +453,7 @@ async function cargarMisPeliculas() {
             return new Date(String(f).replace(' ', 'T')).getTime() || 0;
         };
         records.sort((a, b) => fechaOrden(b) - fechaOrden(a));
+        misPeliculas = records;
 
         const countPendiente = records.filter(r => estadoDe(r) === 'Pendiente').length;
         const countCasa = records.filter(vistaEnCasa).length;
@@ -318,6 +476,7 @@ async function cargarMisPeliculas() {
         if (eCine) eCine.classList.toggle('hidden', countCine > 0);
 
         if (records.length === 0) {
+            grids.forEach(g => g.replaceChildren());
             document.getElementById('statsContainer').classList.add('hidden');
             cambiarPestaña(pestañaActiva);
             return;
@@ -326,6 +485,7 @@ async function cargarMisPeliculas() {
         let totalVistas = 0;
         let totalMinutos = 0;
         const mapaGeneros = {};
+        const listas = { pendiente: [], casa: [], cine: [] };
 
         records.forEach(pelicula => {
             const estado = estadoDe(pelicula);
@@ -347,64 +507,57 @@ async function cargarMisPeliculas() {
             const releaseDate = pelicula.fecha_estreno || pelicula.release_date || '';
             const yearForCard = releaseDate ? releaseDate.split('-')[0] : 'Sin fecha';
 
-            // Cada pestaña lleva su propia tarjeta, con la etiqueta de esa pestaña
-            const crearCard = (statusClass, displayEstado) => {
-                const card = document.createElement('div');
-                card.className = 'card';
-                card.onclick = () => mostrarDetalle(pelicula, true);
-                card.innerHTML = `
-                    <img src="${pelicula.poster_url || 'https://via.placeholder.com/500x750?text=No+Image'}" alt="${pelicula.titulo}">
-                    <div class="card-info">
-                        <div class="card-title">${pelicula.titulo}</div>
-                        <div class="card-year">
-                            <span>${yearForCard}</span>
-                            <span class="status-badge ${statusClass}">${displayEstado}</span>
-                        </div>
-                    </div>
-                `;
-                return card;
-            };
+            // Cada pestaña lleva su propia tarjeta; la etiqueta solo sale si se ha visto más de una vez
+            const crearCard = chip => crearTarjeta({
+                poster: pelicula.poster_url,
+                titulo: pelicula.titulo,
+                año: yearForCard,
+                chip,
+                // Siempre la versión más reciente (la tarjeta puede venir de una carga anterior)
+                alPulsar: () => mostrarDetalle(misPeliculas.find(p => p.id === pelicula.id) || pelicula, true)
+            });
+            const chipVeces = (tipo, veces) => veces > 1
+                ? { clase: `chip-abajo chip-${tipo}`, icono: tipo, texto: `×${veces}` }
+                : null;
 
-            if (estado === 'Pendiente') gridPendiente.appendChild(crearCard('status-pendiente', 'PDTE.'));
-            if (enCasa) gridCasa.appendChild(crearCard('status-encasa', etiquetaVeces('CASA', vecesEnCasa(pelicula))));
-            if (enCine) gridCine.appendChild(crearCard('status-enelcine', etiquetaVeces('CINE', vecesEnCine(pelicula))));
+            // Misma clave = misma tarjeta (carátula, título, año y nº de visionados):
+            // al refrescar se reutiliza la que ya estaba
+            const clave = [pelicula.id, pelicula.titulo, pelicula.poster_url, yearForCard,
+                vecesEnCasa(pelicula), vecesEnCine(pelicula)].join('|');
+            if (estado === 'Pendiente') listas.pendiente.push({ clave, crear: () => crearCard(null) });
+            if (enCasa) listas.casa.push({ clave, crear: () => crearCard(chipVeces('casa', vecesEnCasa(pelicula))) });
+            if (enCine) listas.cine.push({ clave, crear: () => crearCard(chipVeces('cine', vecesEnCine(pelicula))) });
         });
+
+        pintarRejilla(gridPendiente, listas.pendiente);
+        pintarRejilla(gridCasa, listas.casa);
+        pintarRejilla(gridCine, listas.cine);
 
         // Asegurar que la pestaña activa seleccionada se muestre
         cambiarPestaña(pestañaActiva);
 
-        // Actualizar Estadísticas
-        document.getElementById('statPendientes').innerText = countPendiente;
-        document.getElementById('statEnCasa').innerText = countCasa;
-        document.getElementById('statEnCine').innerText = countCine;
-
-        // Formatear Tiempo
+        // Los recuentos ya salen en las pestañas; el tiempo total y el género van en Estadísticas
         const horasTotales = Math.floor(totalMinutos / 60);
         const dias = Math.floor(horasTotales / 24);
         const horasRestantes = horasTotales % 24;
-
-        if (dias > 0) {
-            document.getElementById('statTiempo').innerText = `${dias}d ${horasRestantes}h`;
-        } else {
-            document.getElementById('statTiempo').innerText = `${horasTotales}h`;
-        }
+        const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+        const tiempo = dias > 0
+            ? `${plural(dias, 'día', 'días')} y ${plural(horasRestantes, 'hora', 'horas')}`
+            : plural(horasTotales, 'hora', 'horas');
 
         // Género Top
         const generosSorted = Object.entries(mapaGeneros).sort((a, b) => b[1] - a[1]);
         const topGenero = generosSorted.length > 0 ? generosSorted[0][0] : '-';
 
-        let mensaje = "";
-        if (topGenero === '-') {
-            mensaje = "🍿 ¡Empieza a añadir películas a tu colección!";
-        } else {
-            mensaje = `🎬 Tu género favorito es <strong>${topGenero}</strong>. ¡Has visto <strong>${horasTotales} horas</strong> de cine!`;
-        }
-
-        document.getElementById('statsMessage').innerHTML = mensaje;
+        const frases = [];
+        if (totalMinutos > 0) frases.push(`Llevas <strong>${tiempo}</strong> viendo películas.`);
+        if (topGenero !== '-') frases.push(`Tu género favorito es <strong>${escaparHtml(topGenero)}</strong>.`);
+        document.getElementById('statsMessage').innerHTML = frases.join(' ') || '¡Empieza a añadir películas a tu colección!';
         document.getElementById('statsContainer').classList.remove('hidden');
 
     } catch (error) {
         console.error('Error al cargar películas:', error);
+        if (!coleccionCargada) grids.forEach(g => mensajeEnRejilla(g, 'No se pudo cargar tu colección.'));
     }
 }
 
@@ -421,11 +574,11 @@ async function buscarPeliculas() {
     const searchResultsSection = document.getElementById('searchResultsSection');
     const tendenciasSection = document.getElementById('tendenciasSection');
 
-    if (!query) return alert("Escribe el título de una película...");
+    if (!query) return aviso("Escribe el título de una película.");
 
     searchResultsSection.classList.remove('hidden');
     if (tendenciasSection) tendenciasSection.classList.add('hidden');
-    resultsDiv.innerHTML = '<p style="text-align:center; grid-column: 1/-1; padding: 30px;">Buscando...</p>';
+    mostrarEsqueletos(resultsDiv, 6);
 
     try {
         const misPeliculas = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
@@ -457,43 +610,49 @@ async function buscarPeliculas() {
         resultsDiv.innerHTML = '';
 
         if (!results || results.length === 0) {
-            resultsDiv.innerHTML = '<p>No se encontraron películas.</p>';
+            mensajeEnRejilla(resultsDiv, 'No se encontraron películas.');
             return;
         }
 
         results.forEach(pelicula => {
-            const yaEnLista = idsEnColeccion.has(String(pelicula.id));
-            const poster = pelicula.poster_path
-                ? `https://image.tmdb.org/t/p/w500${pelicula.poster_path}`
-                : 'https://via.placeholder.com/500x750?text=No+Image';
-
-            const year = pelicula.release_date ? pelicula.release_date.split('-')[0] : 'Sin fecha';
-
-            const card = document.createElement('div');
-            card.className = 'card';
-            card.onclick = () => mostrarDetalle(pelicula, yaEnLista);
-
-            card.innerHTML = `
-                ${yaEnLista ? '<div class="card-tmdb-status tmdb-status-returning" style="background: #6366f1; color: white;">EN TU LISTA</div>' : ''}
-                <img src="${poster}" alt="${pelicula.title}">
-                <div class="card-info">
-                    <div class="card-title">${pelicula.title || pelicula.name}</div>
-                    <div class="card-year">${year}</div>
-                </div>
-            `;
-
-            resultsDiv.appendChild(card);
+            resultsDiv.appendChild(crearTarjetaTMDB(pelicula, idsEnColeccion.has(String(pelicula.id))));
         });
 
     } catch (error) {
         console.error('Error:', error);
-        resultsDiv.innerHTML = '<p>Hubo un error al buscar (mira la consola).</p>';
+        mensajeEnRejilla(resultsDiv, 'Hubo un error al buscar. Inténtalo de nuevo.');
     }
+}
+
+let detalleActual = 0; // para ignorar respuestas de una ficha que ya se ha cambiado
+
+// Imagen de fondo de TMDB detrás de la ficha (solo se cambia al abrir otra película)
+function prepararFondoDetalle(tmdbId) {
+    const hero = document.getElementById('detailHero');
+    if (hero.dataset.tmdb === String(tmdbId)) return false;
+    hero.dataset.tmdb = String(tmdbId);
+    hero.style.backgroundImage = '';
+    hero.classList.remove('con-imagen');
+    return true;
+}
+
+function ponerFondoDetalle(tmdbId, backdropPath) {
+    const hero = document.getElementById('detailHero');
+    if (!backdropPath || hero.classList.contains('con-imagen')) return;
+    const url = `https://image.tmdb.org/t/p/w1280${backdropPath}`;
+    const img = new Image();
+    img.onload = () => {
+        if (hero.dataset.tmdb !== String(tmdbId)) return;
+        hero.style.backgroundImage = `url("${url}")`;
+        hero.classList.add('con-imagen');
+    };
+    img.src = url;
 }
 
 async function mostrarDetalle(pelicula, esDeColeccion) {
     const detailView = document.getElementById('detailView');
     const detailBody = document.getElementById('detailBody');
+    const turno = ++detalleActual;
 
     if (!pelicula.collectionId) {
         try {
@@ -509,47 +668,65 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
         } catch (e) {
             console.error("Error al verificar pertenencia a la colección:", e);
         }
+        if (turno !== detalleActual) return;
     }
 
     peliculaActual = JSON.parse(JSON.stringify(pelicula));
 
-    const titulo = peliculaActual.titulo || peliculaActual.title || peliculaActual.name;
-    const poster = peliculaActual.poster_url || (peliculaActual.poster_path ? `https://image.tmdb.org/t/p/w500${peliculaActual.poster_path}` : 'https://via.placeholder.com/500x750?text=No+Image');
+    const titulo = peliculaActual.titulo || peliculaActual.title || peliculaActual.name || '';
+    const poster = peliculaActual.poster_url || (peliculaActual.poster_path ? `https://image.tmdb.org/t/p/w500${peliculaActual.poster_path}` : '');
     const fecha = peliculaActual.fecha_estreno || peliculaActual.release_date;
     const year = fecha ? fecha.split('-')[0] : 'Sin fecha';
     const sinopsis = peliculaActual.sinopsis || peliculaActual.overview || 'Sin descripción disponible.';
-    const puntuacion = peliculaActual.puntuacion_tmdb || peliculaActual.vote_average || '0.0';
+    const nota = formatoNota(peliculaActual.puntuacion_tmdb || peliculaActual.vote_average);
     const tmdbId = peliculaActual.tmdb_id || peliculaActual.id;
+    const generosGuardados = peliculaActual.generos ? peliculaActual.generos.split(', ').filter(Boolean) : [];
+
+    // Título, datos y sinopsis (igual antes y después de llegar los datos de TMDB)
+    const cabecera = (año, duracion, generos) => `
+        <h2 class="detail-title">${escaparHtml(titulo)}</h2>
+        <div class="detail-meta">
+            <span>${icono('calendar')} ${escaparHtml(año)}</span>
+            ${nota ? `<span class="rating-badge">${icono('star', 'icon-fill')} ${nota}</span>` : ''}
+            ${duracion > 0 ? `<span>${icono('clock')} ${formatoDuracion(duracion)}</span>` : ''}
+        </div>
+        ${generos.length ? `<div class="detail-genres">${generos.map(g => `<span class="genre-chip">${escaparHtml(g)}</span>`).join('')}</div>` : ''}
+        <p class="detail-synopsis">${escaparHtml(sinopsis)}</p>`;
+
+    const otraPelicula = prepararFondoDetalle(tmdbId);
+    const estabaCerrada = detailView.style.display !== 'block';
 
     detailBody.innerHTML = `
-        <img class="detail-poster" src="${poster}" alt="${titulo}">
+        <img class="detail-poster" alt="">
         <div class="detail-info">
-            <div class="detail-title">${titulo}</div>
-            <div class="detail-meta">
-                <span>🗓️ ${year}</span>
-                <span>⭐ <span class="rating-badge">${puntuacion}</span></span>
-            </div>
-            <div class="detail-synopsis">${sinopsis}</div>
-            <div id="seasonsLoading">Cargando detalles...</div>
+            ${cabecera(year, esDeColeccion ? (peliculaActual.duracion_media || 0) : 0, generosGuardados)}
+            <div class="detail-loading">Cargando detalles...</div>
         </div>
     `;
+    prepararPoster(detailBody.querySelector('.detail-poster'), poster, titulo);
 
     detailView.style.display = 'block';
     document.body.style.overflow = 'hidden';
+    // Al abrir (u otra película) empieza arriba; al refrescar la misma se queda donde estaba
+    if (otraPelicula || estabaCerrada) detailView.scrollTop = 0;
 
     try {
         const url = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${API_KEY}&language=es-ES`;
         const response = await fetch(url);
         const fullData = await response.json();
+        if (turno !== detalleActual) return;
 
-        // Extraer duración y fecha real
+        ponerFondoDetalle(tmdbId, fullData.backdrop_path);
+
+        // Extraer duración, fecha real y géneros
         const duracion = fullData.runtime || peliculaActual.duracion_media || 0;
         const fechaReal = fullData.release_date || peliculaActual.fecha_estreno || peliculaActual.release_date;
         const yearReal = fechaReal ? fechaReal.split('-')[0] : 'Sin fecha';
+        const generos = Array.isArray(fullData.genres) ? fullData.genres.map(g => g.name) : generosGuardados;
 
         let actionButtons = '';
         if (!esDeColeccion) {
-            actionButtons = `<button onclick='event.stopPropagation(); seleccionarPelicula(${JSON.stringify(peliculaActual).replace(/'/g, "&apos;")})'>＋ Añadir a mi lista</button>`;
+            actionButtons = `<button class="btn-entrar btn-inline" id="btnAnadirLista">${icono('plus')} Añadir a mi lista</button>`;
         } else {
             const estadoActual = peliculaActual.estado || 'Pendiente';
             const statusClass = 'status-' + estadoActual.toLowerCase().replace(/ /g, '').replace('í', 'i');
@@ -557,59 +734,86 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
             if (estadoActual === 'Pendiente') {
                 actionButtons = `
                     <div class="movie-controls">
-                        <span class="status-badge ${statusClass}">${estadoActual.toUpperCase()}</span>
-                        <div class="btn-group" style="margin-top:20px; display:flex; gap:10px;">
-                            <button class="btn-casa" style="flex:1" onclick="cambiarEstado('En casa')">🏠 Casa</button>
-                            <button class="btn-cine" style="flex:1" onclick="cambiarEstado('En el cine')">📽️ Cine</button>
+                        <span class="status-badge ${statusClass}">${icono('pendiente')} Pendiente</span>
+                        <div class="rewatch-label">¿Ya la has visto?</div>
+                        <div class="detail-actions">
+                            <button class="btn-casa" onclick="cambiarEstado('En casa')">${icono('casa')} En casa</button>
+                            <button class="btn-cine" onclick="cambiarEstado('En el cine')">${icono('cine')} En el cine</button>
                         </div>
                     </div>
                 `;
             } else {
-                const badges = [];
-                if (vistaEnCasa(peliculaActual)) badges.push(`<span class="status-badge status-encasa">${etiquetaVeces('CASA', vecesEnCasa(peliculaActual))}</span>`);
-                if (vistaEnCine(peliculaActual)) badges.push(`<span class="status-badge status-enelcine">${etiquetaVeces('CINE', vecesEnCine(peliculaActual))}</span>`);
-                if (badges.length === 0) badges.push(`<span class="status-badge ${statusClass}">${estadoActual.toUpperCase()}</span>`);
+                // Historial de visionados, el más reciente primero
+                const visionados = visionadosDe(peliculaActual).reverse();
+                // Sin historial que mostrar, al menos se ve el estado
+                const listaVisionados = visionados.length === 0 ? `<span class="status-badge ${statusClass}">${escaparHtml(estadoActual)}</span>` : `
+                    <div class="visionados-box">
+                        <div class="visionados-titulo">Tus visionados · ${visionados.length}</div>
+                        <ul class="visionados-lista">
+                            ${visionados.map(v => {
+                                const enCasa = v.tipo === 'En casa';
+                                return `<li>
+                                    <span class="status-badge ${enCasa ? 'status-encasa' : 'status-enelcine'}">${enCasa ? 'Casa' : 'Cine'}</span>
+                                    <span class="visionado-fecha">${fechaLarga(v.fecha)}</span>
+                                    ${v.aprox ? '<span class="visionado-aprox">fecha aproximada</span>' : ''}
+                                </li>`;
+                            }).join('')}
+                        </ul>
+                    </div>`;
+
                 actionButtons = `
                     <div class="movie-controls">
-                        <div style="display:flex; gap:8px; flex-wrap:wrap;">${badges.join('')}</div>
-                        <div style="margin-top:20px; font-size:0.9rem; color:var(--text-muted);">¿La has vuelto a ver?</div>
-                        <div class="btn-group" style="margin-top:10px; display:flex; gap:10px;">
-                            <button class="btn-casa" style="flex:1" onclick="cambiarEstado('En casa')">🏠 Otra vez en casa</button>
-                            <button class="btn-cine" style="flex:1" onclick="cambiarEstado('En el cine')">📽️ Otra vez en el cine</button>
+                        ${listaVisionados}
+                        <div class="rewatch-label">¿La has vuelto a ver?</div>
+                        <div class="detail-actions">
+                            <button class="btn-casa" onclick="cambiarEstado('En casa')">${icono('casa')} En casa</button>
+                            <button class="btn-cine" onclick="cambiarEstado('En el cine')">${icono('cine')} En el cine</button>
                         </div>
                     </div>
                 `;
             }
         }
 
+        const estrellas = Math.max(0, Math.min(5, Number(peliculaActual.rated) || 0));
+        const reseña = esDeColeccion && estrellas ? `
+            <div class="review-box">
+                <div class="review-title">Tu valoración</div>
+                <div class="review-stars" role="img" aria-label="${estrellas} de 5 estrellas">${'★'.repeat(estrellas)}<span class="off">${'★'.repeat(5 - estrellas)}</span></div>
+                ${peliculaActual.comentarios ? `<div class="review-comment">“${escaparHtml(peliculaActual.comentarios)}”</div>` : ''}
+                <button class="btn-ghost" onclick="mostrarFinishModal()">${icono('edit')} Editar reseña</button>
+            </div>
+        ` : '';
+
+        const pie = esDeColeccion ? `
+            <div class="detail-footer">
+                <button class="btn-link-danger" id="btnEliminarPelicula">${icono('trash')} Eliminar de mi lista</button>
+            </div>
+        ` : '';
+
         detailBody.innerHTML = `
-            <img class="detail-poster" src="${poster}" alt="${titulo}">
+            <img class="detail-poster" alt="">
             <div class="detail-info">
-                <div style="display: flex; justify-content: space-between; align-items: start; gap: 20px; margin-bottom: 20px;">
-                    <div class="detail-title" style="margin: 0;">${titulo}</div>
-                    ${esDeColeccion ? `<button class="btn-delete-detail" onclick="borrarPelicula('${peliculaActual.id}', '${titulo.replace(/'/g, "\\'")}')">🗑️ Eliminar</button>` : ''}
-                </div>
-                <div class="detail-meta">
-                    <span>🗓️ ${yearReal}</span>
-                    <span>⭐ <span class="rating-badge">${puntuacion}</span></span>
-                    ${duracion > 0 ? `<span>⏱️ ${duracion} min</span>` : ''}
-                </div>
-                <div class="detail-synopsis">${sinopsis}</div>
+                ${cabecera(yearReal, duracion, generos)}
                 ${actionButtons}
-                
-                ${esDeColeccion && peliculaActual.rated ? `
-                    <div class="finished-info" style="margin-top:30px; background: rgba(99, 102, 241, 0.1); padding: 15px; border-radius: 12px; border: 1px solid var(--primary);">
-                        <div style="font-weight: 600; margin-bottom: 10px; font-size: 0.9rem; text-transform: uppercase; color: var(--primary);">Tu valoración</div>
-                        <div class="stars">${'★'.repeat(peliculaActual.rated)}${'☆'.repeat(5 - peliculaActual.rated)}</div>
-                        ${peliculaActual.comentarios ? `<div class="comments" style="margin-top: 10px; color: white;">"${peliculaActual.comentarios}"</div>` : ''}
-                        <button onclick="mostrarFinishModal()" style="margin-top: 15px; padding: 6px 12px; font-size: 0.8rem; background: transparent; border: 1px solid var(--primary); color: var(--primary);">Editar reseña</button>
-                    </div>
-                ` : ''}
+                ${reseña}
+                ${pie}
             </div>
         `;
+        prepararPoster(detailBody.querySelector('.detail-poster'), poster, titulo);
+
+        const peliculaMostrada = peliculaActual;
+        detailBody.querySelector('#btnAnadirLista')?.addEventListener('click', e => {
+            e.stopPropagation();
+            seleccionarPelicula(peliculaMostrada);
+        });
+        detailBody.querySelector('#btnEliminarPelicula')?.addEventListener('click', () => {
+            borrarPelicula(peliculaMostrada.id, titulo);
+        });
 
     } catch (error) {
         console.error('Error al cargar detalles:', error);
+        const cargando = detailBody.querySelector('.detail-loading');
+        if (cargando && turno === detalleActual) cargando.textContent = 'No se pudieron cargar los detalles.';
     }
 }
 
@@ -625,7 +829,8 @@ async function cambiarEstado(tipo) {
     if (yaVista) {
         const titulo = peliculaActual.titulo || peliculaActual.title || '';
         const donde = tipo === 'En casa' ? 'en casa' : 'en el cine';
-        if (!confirm(`¿Has vuelto a ver «${titulo}» ${donde}? Se añadirá un visionado más.`)) return;
+        const seguro = await confirmar(`¿Has vuelto a ver «${titulo}» ${donde}? Se añadirá un visionado más.`, { aceptar: 'Añadir visionado' });
+        if (!seguro) return;
     }
 
     guardandoVisionado = true;
@@ -640,21 +845,23 @@ async function cambiarEstado(tipo) {
             num_casa: numCasa,
             num_cine: numCine,
             // Momento del último visionado (para ordenar las listas)
-            fecha_vista: new Date().toISOString().replace('T', ' ')
+            fecha_vista: new Date().toISOString().replace('T', ' '),
+            // Historial para las estadísticas por mes y año
+            visionados: [...visionadosDe(peliculaActual), { fecha: fechaLocal(new Date()), tipo }]
         };
 
         await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, data);
 
         // Actualizar estado local
         peliculaActual = { ...peliculaActual, ...data };
-        mostrarAvisoGuardado(yaVista ? "✓ +1 VISIONADO" : undefined);
+        mostrarAvisoGuardado(yaVista ? '+1 visionado' : 'Marcada como vista');
 
         setTimeout(mostrarFinishModal, 500);
 
         mostrarDetalle(peliculaActual, true);
     } catch (error) {
         console.error("Error al cambiar estado:", error);
-        alert("No se pudo guardar el visionado: " + error.message);
+        aviso("No se pudo guardar el visionado: " + error.message, 'error');
     } finally {
         guardandoVisionado = false;
     }
@@ -662,7 +869,7 @@ async function cambiarEstado(tipo) {
 
 async function seleccionarPelicula(pelicula) {
     if (!pb.authStore.isValid || !pb.authStore.model) {
-        alert("Debes estar logueado para añadir películas.");
+        aviso("Inicia sesión para añadir películas.", 'error');
         return;
     }
 
@@ -676,7 +883,7 @@ async function seleccionarPelicula(pelicula) {
         });
 
         if (existe.totalItems > 0) {
-            alert(`⚠️ "${titulo}" ya está en tu lista.`);
+            aviso(`«${titulo}» ya está en tu lista.`);
             return;
         }
 
@@ -702,29 +909,275 @@ async function seleccionarPelicula(pelicula) {
         };
 
         await pb.collection(window.CONFIG.COLLECTION_NAME).create(datosParaPB);
-        alert(`¡"${titulo}" añadida a tu lista de Pendientes!`);
+        aviso(`«${titulo}» añadida a Pendientes`, 'ok');
         await cerrarDetalle();
         cargarTendenciasTMDB(true);
     } catch (error) {
         console.error('Error al guardar:', error);
+        aviso('No se pudo añadir la película: ' + error.message, 'error');
     }
 }
 
 async function cerrarDetalle() {
     document.getElementById('detailView').style.display = 'none';
-    document.body.style.overflow = 'auto';
+    document.body.style.overflow = estadisticasAbiertas ? 'hidden' : 'auto';
     peliculaActual = null;
     await cargarMisPeliculas();
+    // Si se abrió desde las estadísticas, refrescarlas (puede haber un visionado nuevo)
+    if (estadisticasAbiertas) {
+        const vista = document.getElementById('statsView');
+        const scroll = vista.scrollTop;
+        renderEstadisticas();
+        vista.scrollTop = scroll;
+    }
 }
 
-async function borrarPelicula(id, titulo) {
-    if (confirm(`¿Estás seguro de que quieres eliminar "${titulo}"?`)) {
-        try {
-            await pb.collection(window.CONFIG.COLLECTION_NAME).delete(id);
-            cerrarDetalle();
-        } catch (error) {
-            console.error('Error al eliminar:', error);
+// --- ESTADÍSTICAS POR MES Y AÑO ---
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+let estadisticasAbiertas = false;
+let añoEstadisticas = null;
+
+// Todos los visionados con fecha de la colección, cada uno con su película
+function todosLosVisionados() {
+    const lista = [];
+    misPeliculas.forEach(pelicula => {
+        visionadosDe(pelicula).forEach(v => {
+            const [año, mes, dia] = v.fecha.split('-').map(Number);
+            if (año && mes) lista.push({ ...v, año, mes, dia: dia || 1, pelicula });
+        });
+    });
+    return lista;
+}
+
+function contarTipos(lista) {
+    const casa = lista.filter(v => v.tipo === 'En casa').length;
+    return { total: lista.length, casa, cine: lista.length - casa };
+}
+
+function textoVisionados(n) {
+    return `${n} ${n === 1 ? 'visionado' : 'visionados'}`;
+}
+
+function abrirEstadisticas() {
+    estadisticasAbiertas = true;
+    const vista = document.getElementById('statsView');
+    vista.style.display = 'block';
+    vista.scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+    renderEstadisticas();
+}
+
+function cerrarEstadisticas() {
+    estadisticasAbiertas = false;
+    document.getElementById('statsView').style.display = 'none';
+    ocultarTooltipGrafico();
+    document.body.style.overflow = 'auto';
+}
+
+function crearEl(tag, clase, texto) {
+    const el = document.createElement(tag);
+    if (clase) el.className = clase;
+    if (texto !== undefined) el.textContent = texto;
+    return el;
+}
+
+function crearLeyenda() {
+    const leyenda = crearEl('div', 'chart-legend');
+    [['casa-fill', 'En casa'], ['cine-fill', 'En el cine']].forEach(([clase, texto]) => {
+        const item = crearEl('span', 'legend-item');
+        item.appendChild(crearEl('span', `legend-swatch ${clase}`));
+        item.appendChild(document.createTextNode(texto));
+        leyenda.appendChild(item);
+    });
+    return leyenda;
+}
+
+// Gráfico de columnas apiladas (casa abajo, cine arriba) con el total en cada columna.
+// columnas: [{ etiqueta, titulo, casa, cine, total }]
+function crearGraficoColumnas(columnas, { seleccionada = -1, alPulsar } = {}) {
+    const ALTO = 150;
+    const max = Math.max(1, ...columnas.map(c => c.total));
+    const grafico = crearEl('div', 'bar-chart');
+
+    columnas.forEach((c, i) => {
+        const col = crearEl('button', 'bar-col' + (i === seleccionada ? ' selected' : ''));
+        col.type = 'button';
+        col.disabled = c.total === 0 && !c.siempreActiva;
+        col.setAttribute('aria-label', `${c.titulo}: ${textoVisionados(c.total)}, ${c.casa} en casa y ${c.cine} en el cine`);
+        if (i === seleccionada) col.setAttribute('aria-pressed', 'true');
+
+        const plot = crearEl('div', 'bar-plot');
+        plot.style.height = `${ALTO + 20}px`;
+        if (c.total > 0) {
+            plot.appendChild(crearEl('span', 'bar-value', String(c.total)));
+            const pila = crearEl('div', 'bar-stack');
+            const segmentos = [['casa-fill', c.casa], ['cine-fill', c.cine]].filter(([, n]) => n > 0);
+            segmentos.forEach(([clase, n], j) => {
+                const seg = crearEl('div', `bar-seg ${clase}` + (j === segmentos.length - 1 ? ' top' : ''));
+                seg.style.height = `${Math.max(2, Math.round(n / max * ALTO))}px`;
+                pila.appendChild(seg);
+            });
+            plot.appendChild(pila);
         }
+        col.appendChild(plot);
+        col.appendChild(crearEl('span', 'bar-label', c.etiqueta));
+
+        col.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') mostrarTooltipGrafico(c, col); });
+        col.addEventListener('pointerleave', ocultarTooltipGrafico);
+        // Con teclado (focus-visible) también; al pulsar con ratón/dedo no, para que no se quede flotando
+        col.addEventListener('focus', () => { if (col.matches(':focus-visible')) mostrarTooltipGrafico(c, col); });
+        col.addEventListener('blur', ocultarTooltipGrafico);
+        if (alPulsar) col.addEventListener('click', () => { ocultarTooltipGrafico(); alPulsar(i); });
+        grafico.appendChild(col);
+    });
+    return grafico;
+}
+
+function mostrarTooltipGrafico(c, el) {
+    const tip = document.getElementById('chartTooltip');
+    tip.innerHTML = '';
+    tip.appendChild(crearEl('div', 'tt-title', c.titulo));
+    tip.appendChild(crearEl('div', 'tt-total', textoVisionados(c.total)));
+    [['casa-fill', c.casa, 'en casa'], ['cine-fill', c.cine, 'en el cine']].forEach(([clase, n, texto]) => {
+        const fila = crearEl('div', 'tt-row');
+        fila.appendChild(crearEl('span', `tt-key ${clase}`));
+        fila.appendChild(crearEl('strong', '', String(n)));
+        fila.appendChild(document.createTextNode(texto));
+        tip.appendChild(fila);
+    });
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const ancho = tip.offsetWidth;
+    const izq = Math.min(Math.max(8, r.left + r.width / 2 - ancho / 2), window.innerWidth - ancho - 8);
+    tip.style.left = `${izq}px`;
+    tip.style.top = `${Math.max(8, r.top - tip.offsetHeight - 8)}px`;
+}
+
+function ocultarTooltipGrafico() {
+    const tip = document.getElementById('chartTooltip');
+    if (tip) tip.hidden = true;
+}
+
+function crearTarjetaGrafico(titulo, subtitulo) {
+    const tarjeta = crearEl('section', 'chart-card');
+    tarjeta.appendChild(crearEl('h3', 'chart-title', titulo));
+    if (subtitulo) tarjeta.appendChild(crearEl('p', 'chart-subtitle', subtitulo));
+    return tarjeta;
+}
+
+function renderEstadisticas() {
+    const cuerpo = document.getElementById('statsViewBody');
+    cuerpo.innerHTML = '';
+    ocultarTooltipGrafico();
+
+    const visionados = todosLosVisionados();
+    if (visionados.length === 0) {
+        const vacio = crearEl('div', 'empty-state');
+        const iconoVacio = crearEl('span', 'empty-icon');
+        iconoVacio.innerHTML = icono('chart');
+        vacio.appendChild(iconoVacio);
+        vacio.appendChild(crearEl('h3', '', 'Aún no hay visionados'));
+        vacio.appendChild(crearEl('p', '', 'Cuando marques películas como vistas aparecerán aquí por mes y año.'));
+        cuerpo.appendChild(vacio);
+        return;
+    }
+
+    // Años desde el primero con visionados hasta el último, sin huecos
+    const conAño = visionados.map(v => v.año);
+    const primero = Math.min(...conAño), ultimo = Math.max(...conAño);
+    const años = [];
+    for (let a = primero; a <= ultimo; a++) años.push(a);
+    if (!años.includes(añoEstadisticas)) añoEstadisticas = ultimo;
+
+    // 1. Por año (pulsar un año lo selecciona)
+    const tarjetaAños = crearTarjetaGrafico('Visionados por año', 'Toca un año para ver sus meses');
+    tarjetaAños.appendChild(crearLeyenda());
+    tarjetaAños.appendChild(crearGraficoColumnas(
+        años.map(a => ({ etiqueta: String(a), titulo: String(a), siempreActiva: true, ...contarTipos(visionados.filter(v => v.año === a)) })),
+        { seleccionada: años.indexOf(añoEstadisticas), alPulsar: i => { añoEstadisticas = años[i]; renderEstadisticas(); } }
+    ));
+    cuerpo.appendChild(tarjetaAños);
+
+    // 2. Resumen del año seleccionado
+    const delAño = visionados.filter(v => v.año === añoEstadisticas);
+    const resumen = contarTipos(delAño);
+    const peliculasDistintas = new Set(delAño.map(v => v.pelicula.id)).size;
+    const tarjetaResumen = crearEl('section', 'chart-card');
+    tarjetaResumen.appendChild(crearEl('h3', 'chart-title', `Resumen de ${añoEstadisticas}`));
+    const rejilla = crearEl('div', 'stats-grid stats-grid-year');
+    [[resumen.total, 'Visionados'], [peliculasDistintas, 'Películas'], [resumen.casa, 'En casa'], [resumen.cine, 'En el cine']].forEach(([valor, etiqueta]) => {
+        const item = crearEl('div', 'stat-item');
+        item.appendChild(crearEl('span', 'stat-value', String(valor)));
+        item.appendChild(crearEl('span', 'stat-label', etiqueta));
+        rejilla.appendChild(item);
+    });
+    tarjetaResumen.appendChild(rejilla);
+    cuerpo.appendChild(tarjetaResumen);
+
+    // 3. Por mes del año seleccionado (pulsar un mes baja a su lista)
+    const tarjetaMeses = crearTarjetaGrafico(`Visionados por mes en ${añoEstadisticas}`, 'Toca un mes para ver sus películas');
+    tarjetaMeses.appendChild(crearLeyenda());
+    tarjetaMeses.appendChild(crearGraficoColumnas(
+        MESES_CORTOS.map((corto, i) => ({ etiqueta: corto, titulo: `${MESES[i]} ${añoEstadisticas}`, ...contarTipos(delAño.filter(v => v.mes === i + 1)) })),
+        { alPulsar: i => document.getElementById(`stats-mes-${i + 1}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+    ));
+    cuerpo.appendChild(tarjetaMeses);
+
+    // 4. Películas de cada mes (más reciente primero)
+    for (let mes = 12; mes >= 1; mes--) {
+        const delMes = delAño.filter(v => v.mes === mes)
+            .sort((a, b) => b.dia - a.dia || a.pelicula.titulo.localeCompare(b.pelicula.titulo));
+        if (delMes.length === 0) continue;
+
+        const bloque = crearEl('section', 'mes-bloque');
+        bloque.id = `stats-mes-${mes}`;
+        const cabecera = crearEl('h3', 'mes-titulo', `${MESES[mes - 1]} ${añoEstadisticas}`);
+        const c = contarTipos(delMes);
+        cabecera.appendChild(crearEl('span', 'mes-cuenta', `${textoVisionados(c.total)} · ${c.casa} en casa · ${c.cine} en el cine`));
+        bloque.appendChild(cabecera);
+
+        const lista = crearEl('div', 'mes-lista');
+        delMes.forEach(v => {
+            const item = crearEl('button', 'mes-item');
+            item.type = 'button';
+            const img = document.createElement('img');
+            prepararPoster(img, v.pelicula.poster_url, v.pelicula.titulo);
+            img.alt = '';
+            img.loading = 'lazy';
+            item.appendChild(img);
+            const info = crearEl('div', 'mes-item-info');
+            info.appendChild(crearEl('div', 'mes-item-titulo', v.pelicula.titulo || ''));
+            info.appendChild(crearEl('div', 'mes-item-fecha', `${v.dia} de ${MESES[mes - 1].toLowerCase()}` + (v.aprox ? ' · fecha aproximada' : '')));
+            item.appendChild(info);
+            const enCasa = v.tipo === 'En casa';
+            item.appendChild(crearEl('span', `status-badge ${enCasa ? 'status-encasa' : 'status-enelcine'}`, enCasa ? 'CASA' : 'CINE'));
+            item.addEventListener('click', () => mostrarDetalle(v.pelicula, true));
+            lista.appendChild(item);
+        });
+        bloque.appendChild(lista);
+        cuerpo.appendChild(bloque);
+    }
+}
+
+document.getElementById('statsView').addEventListener('scroll', ocultarTooltipGrafico, { passive: true });
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && estadisticasAbiertas && document.getElementById('detailView').style.display !== 'block') {
+        cerrarEstadisticas();
+    }
+});
+
+async function borrarPelicula(id, titulo) {
+    const seguro = await confirmar(`¿Eliminar «${titulo}» de tu lista? No se puede deshacer.`, { aceptar: 'Eliminar', peligro: true });
+    if (!seguro) return;
+    try {
+        await pb.collection(window.CONFIG.COLLECTION_NAME).delete(id);
+        aviso(`«${titulo}» eliminada`, 'ok');
+        cerrarDetalle();
+    } catch (error) {
+        console.error('Error al eliminar:', error);
+        aviso('No se pudo eliminar: ' + error.message, 'error');
     }
 }
 
@@ -756,9 +1209,10 @@ async function guardarFinalizacion() {
         peliculaActual.rated = ratingSeleccionado;
         peliculaActual.comentarios = notas;
         cerrarFinishModal();
+        aviso('Valoración guardada', 'ok');
         mostrarDetalle(peliculaActual, true);
     } catch (e) {
-        alert("Error al guardar: " + e.message);
+        aviso("Error al guardar: " + e.message, 'error');
     }
 }
 

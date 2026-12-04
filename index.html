@@ -6,30 +6,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MisPelis</title>
     <!-- PWA -->
-    <link rel="manifest" href="manifest.json?v=2">
-    <meta name="theme-color" content="#6366f1">
+    <link rel="manifest" href="manifest.json?v=3">
+    <meta name="theme-color" content="#f8fafc">
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=2">
     <link rel="shortcut icon" href="icon-192.png?v=2">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=4">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=9">
 </head>
 
 <body>
+
+    <!-- Iconos (estilo trazo, 24×24): se usan con <svg class="icon"><use href="#i-nombre"/></svg> -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+        <symbol id="i-logo" viewBox="0 0 24 24"><path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z"/><path d="m6.2 5.3 3.1 3.9"/><path d="m12.4 3.4 3.1 4"/><path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+        <symbol id="i-chart" viewBox="0 0 24 24"><path d="M18 20V10M12 20V4M6 20v-6"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+        <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+        <symbol id="i-casa" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></symbol>
+        <symbol id="i-cine" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/></symbol>
+        <symbol id="i-pendiente" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+        <symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="M22 4L12 14.01l-3-3"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></symbol>
+        <symbol id="i-trending" viewBox="0 0 24 24"><path d="M23 6l-9.5 9.5-5-5L1 18"/><path d="M17 6h6v6"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+        <symbol id="i-edit" viewBox="0 0 24 24"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+        <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    </svg>
 
     <!-- Pantalla de Inicio (Login / Registro / Reset) -->
     <div id="loginOverlay">
         <!-- Pantalla 1: LOGIN -->
         <div id="cardLogin" class="auth-card">
+            <div class="auth-logo"><svg class="icon"><use href="#i-logo"/></svg></div>
             <h2>Identifícate</h2>
+            <p class="auth-subtitle">Entra para ver tu colección de películas.</p>
             <div class="login-field">
-                <input type="email" id="emailInput" placeholder="Tu Email">
+                <input type="email" id="emailInput" placeholder="Tu email" autocomplete="email">
             </div>
             <div class="login-field">
-                <input type="password" id="passInput" placeholder="Tu Contraseña">
+                <input type="password" id="passInput" placeholder="Tu contraseña" autocomplete="current-password">
             </div>
             <button class="btn-entrar" id="btnLogin" onclick="login()">Entrar</button>
             <div id="loginLoading" class="login-loading hidden">
@@ -45,15 +70,17 @@
 
         <!-- Pantalla 2: REGISTRO -->
         <div id="cardRegistro" class="auth-card hidden">
+            <div class="auth-logo"><svg class="icon"><use href="#i-logo"/></svg></div>
             <h2>Regístrate</h2>
+            <p class="auth-subtitle">Crea tu cuenta para empezar tu colección.</p>
             <div class="login-field">
-                <input type="email" id="regEmail" placeholder="Tu Email">
+                <input type="email" id="regEmail" placeholder="Tu email" autocomplete="email">
             </div>
             <div class="login-field">
-                <input type="password" id="regPass" placeholder="Tu Contraseña">
+                <input type="password" id="regPass" placeholder="Tu contraseña" autocomplete="new-password">
             </div>
             <div class="login-field">
-                <input type="password" id="regPassConfirm" placeholder="Repite Contraseña">
+                <input type="password" id="regPassConfirm" placeholder="Repite la contraseña" autocomplete="new-password">
             </div>
             <button class="btn-entrar" id="btnRegistro" onclick="registrarUsuario()">Crear cuenta</button>
             <div id="regLoading" class="login-loading hidden">
@@ -68,10 +95,11 @@
 
         <!-- Pantalla 3: RECOBRAR CONTRASEÑA -->
         <div id="cardReset" class="auth-card hidden">
+            <div class="auth-logo"><svg class="icon"><use href="#i-logo"/></svg></div>
             <h2>Recuperar</h2>
-            <p style="color: #64748b; margin-bottom: 20px;">Te enviaremos un email para restablecer tu acceso.</p>
+            <p class="auth-subtitle">Te enviaremos un email para restablecer tu acceso.</p>
             <div class="login-field">
-                <input type="email" id="resetEmail" placeholder="Tu Email">
+                <input type="email" id="resetEmail" placeholder="Tu email" autocomplete="email">
             </div>
             <button class="btn-entrar" onclick="solicitarReseteo()">Enviar enlace</button>
             <div class="login-links">
@@ -80,30 +108,18 @@
         </div>
     </div>
 
-    <h1>🎬 MisPelis</h1>
-
-    <!-- Sección de Estadísticas -->
-    <div id="statsContainer" class="stats-container hidden">
-        <div class="stats-grid">
-            <div class="stat-item">
-                <span class="stat-value" id="statPendientes">0</span>
-                <span class="stat-label">Pendientes</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-value" id="statEnCasa">0</span>
-                <span class="stat-label">En casa</span>
-            </div>
-            <div class="stat-item">
-                <span class="stat-value" id="statEnCine">0</span>
-                <span class="stat-label">En el cine</span>
-            </div>
-            <div class="stat-item" title="Tiempo total viendo películas">
-                <span class="stat-value" id="statTiempo">0h</span>
-                <span class="stat-label">Tiempo</span>
-            </div>
-        </div>
-        <div id="statsMessage" class="stats-message"></div>
-    </div>
+    <header class="app-header">
+        <h1 class="app-title">
+            <span class="app-logo"><svg class="icon"><use href="#i-logo"/></svg></span>
+            MisPelis
+        </h1>
+        <!-- Los recuentos ya están en las pestañas: aquí solo el acceso a las estadísticas -->
+        <button id="statsContainer" class="btn-header hidden" onclick="abrirEstadisticas()"
+            aria-label="Estadísticas por mes y año">
+            <svg class="icon"><use href="#i-chart"/></svg>
+            <span>Estadísticas</span>
+        </button>
+    </header>
 
     <!-- Barra de Pestañas Superiores -->
     <div id="tabsNavContainer" class="tabs-nav-container">
@@ -122,6 +138,7 @@
             </button>
             <button class="tab-btn" data-tab="explorar" id="tabBtnExplorar" onclick="cambiarPestaña('explorar')">
                 <span class="tab-text">Explorar</span>
+                <svg class="icon tab-icon"><use href="#i-search"/></svg>
             </button>
         </div>
     </div>
@@ -132,10 +149,12 @@
         <div id="tabContentPendiente" class="tab-content">
             <div id="gridPendiente" class="results-grid"></div>
             <div id="emptyPendiente" class="empty-state hidden">
-                <span class="empty-icon">🍿</span>
+                <span class="empty-icon empty-pendiente"><svg class="icon"><use href="#i-pendiente"/></svg></span>
                 <h3>No tienes películas pendientes</h3>
                 <p>Ve a la pestaña <strong>Explorar</strong> para buscar películas y añadirlas a tu lista.</p>
-                <button class="btn-entrar btn-empty-action" onclick="cambiarPestaña('explorar')">🔍 Buscar películas</button>
+                <button class="btn-entrar btn-empty-action" onclick="cambiarPestaña('explorar')">
+                    <svg class="icon"><use href="#i-search"/></svg> Buscar películas
+                </button>
             </div>
         </div>
 
@@ -143,7 +162,7 @@
         <div id="tabContentCasa" class="tab-content hidden">
             <div id="gridCasa" class="results-grid"></div>
             <div id="emptyCasa" class="empty-state hidden">
-                <span class="empty-icon">🛋️</span>
+                <span class="empty-icon empty-casa"><svg class="icon"><use href="#i-casa"/></svg></span>
                 <h3>No tienes películas vistas en casa</h3>
                 <p>Cuando veas una película desde casa, márcala como "En casa" para llevar tu registro.</p>
             </div>
@@ -153,7 +172,7 @@
         <div id="tabContentCine" class="tab-content hidden">
             <div id="gridCine" class="results-grid"></div>
             <div id="emptyCine" class="empty-state hidden">
-                <span class="empty-icon">🎟️</span>
+                <span class="empty-icon empty-cine"><svg class="icon"><use href="#i-cine"/></svg></span>
                 <h3>No tienes películas vistas en el cine</h3>
                 <p>¡Disfruta de la gran pantalla y añade aquí tus estrenos de cine!</p>
             </div>
@@ -162,20 +181,25 @@
         <!-- 4. Pestaña EXPLORAR -->
         <div id="tabContentExplorar" class="tab-content hidden">
             <div class="search-container">
-                <input type="text" id="searchInput" placeholder="Buscar título o ID de TMDB...">
+                <svg class="icon search-icon"><use href="#i-search"/></svg>
+                <input type="search" id="searchInput" placeholder="Buscar título o ID de TMDB..." enterkeyhint="search">
                 <button onclick="buscarPeliculas()">Buscar</button>
             </div>
 
             <div id="searchResultsSection" class="hidden">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                    <h2 class="section-title" style="margin: 0;">🔍 Resultados de búsqueda</h2>
-                    <button class="btn-clear-search" onclick="limpiarBusqueda()">✕ Limpiar</button>
+                <div class="section-header">
+                    <h2 class="section-title"><svg class="icon"><use href="#i-search"/></svg> Resultados de búsqueda</h2>
+                    <button class="btn-clear-search" onclick="limpiarBusqueda()">
+                        <svg class="icon"><use href="#i-x"/></svg> Limpiar
+                    </button>
                 </div>
-                <div id="results" class="results-grid" style="margin-bottom: 50px;"></div>
+                <div id="results" class="results-grid"></div>
             </div>
 
             <div id="tendenciasSection">
-                <h2 class="section-title" style="border-color: #6366f1; color: #6366f1;">🔥 Populares esta semana</h2>
+                <div class="section-header">
+                    <h2 class="section-title"><svg class="icon"><use href="#i-trending"/></svg> Populares esta semana</h2>
+                </div>
                 <div id="gridPopulares" class="results-grid"></div>
             </div>
         </div>
@@ -183,18 +207,37 @@
 
     <!-- Vista de Detalle -->
     <div id="detailView" class="detail-view">
+        <div id="detailHero" class="detail-hero"></div>
         <div class="detail-content-container">
-            <button class="back-btn" onclick="cerrarDetalle()" title="Cerrar">✕</button>
+            <button class="back-btn" onclick="cerrarDetalle()" title="Cerrar" aria-label="Cerrar">
+                <svg class="icon"><use href="#i-x"/></svg>
+            </button>
             <div id="detailBody" class="detail-content">
                 <!-- Se llena dinámicamente -->
             </div>
         </div>
     </div>
 
+    <!-- Vista de Estadísticas por mes y año -->
+    <div id="statsView" class="stats-view" role="dialog" aria-modal="true" aria-labelledby="statsViewTitle">
+        <div class="stats-view-inner">
+            <div class="stats-view-header">
+                <h2 id="statsViewTitle"><svg class="icon"><use href="#i-chart"/></svg> Estadísticas</h2>
+                <button class="stats-close" onclick="cerrarEstadisticas()" aria-label="Cerrar estadísticas">
+                    <svg class="icon"><use href="#i-x"/></svg>
+                </button>
+            </div>
+            <div id="statsMessage" class="stats-message"></div>
+            <div id="statsViewBody"></div>
+        </div>
+        <div id="chartTooltip" class="chart-tooltip" role="tooltip" hidden></div>
+    </div>
+
     <!-- Modal Película Finalizada -->
     <div id="finishModal">
         <div class="finish-card">
-            <h2>🏆 ¡Película Vista!</h2>
+            <span class="finish-icon"><svg class="icon"><use href="#i-check-circle"/></svg></span>
+            <h2>¡Película vista!</h2>
             <p>¿Qué te ha parecido? Puntúala y añade tus notas finales.</p>
 
             <div class="stars-container" id="starsContainer">
@@ -209,14 +252,27 @@
                 placeholder="Añade tus comentarios sobre la película..."></textarea>
 
             <button class="btn-entrar btn-finish-save" onclick="guardarFinalizacion()">Guardar y finalizar</button>
-            <button class="btn-secundario" style="width: 100%;" onclick="cerrarFinishModal()">Cerrar sin
-                guardar</button>
+            <button class="btn-secundario" onclick="cerrarFinishModal()">Cerrar sin guardar</button>
         </div>
     </div>
 
+    <!-- Confirmación (sustituye a confirm()) -->
+    <div id="confirmModal" class="confirm-overlay" role="alertdialog" aria-modal="true" aria-labelledby="confirmText">
+        <div class="confirm-card">
+            <p id="confirmText"></p>
+            <div class="confirm-actions">
+                <button id="confirmCancel" class="btn-secundario">Cancelar</button>
+                <button id="confirmOk" class="btn-entrar">Aceptar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Avisos breves (sustituye a alert()) -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pocketbase/0.21.1/pocketbase.umd.js"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=8"></script>
+    <script src="app.js?v=13"></script>
 
 </body>
 
