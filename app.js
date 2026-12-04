@@ -18,6 +18,29 @@ let pendingRecords = 0; // Contador de peticiones activas
 let ratingSeleccionado = 0;
 let pestañaActiva = 'pendiente'; // Pestaña activa inicial
 
+// Una película vista puede estar a la vez «En casa» y «En el cine» (como en MiDVDPedia):
+// 'estado' guarda solo un valor, así que también cuentan los visionados num_casa / num_cine.
+function estadoDe(r) {
+    return r.estado || 'Pendiente';
+}
+// Nº de veces vista en cada sitio (si el estado lo dice pero no hay contador, cuenta como 1)
+function vecesEnCasa(r) {
+    return Math.max(r.num_casa || 0, r.estado === 'En casa' ? 1 : 0);
+}
+function vecesEnCine(r) {
+    return Math.max(r.num_cine || 0, r.estado === 'En el cine' ? 1 : 0);
+}
+function vistaEnCasa(r) {
+    return estadoDe(r) !== 'Pendiente' && vecesEnCasa(r) > 0;
+}
+function vistaEnCine(r) {
+    return estadoDe(r) !== 'Pendiente' && vecesEnCine(r) > 0;
+}
+// Etiqueta con el nº de visionados cuando es más de uno: «CASA ×2»
+function etiquetaVeces(texto, veces) {
+    return veces > 1 ? `${texto} ×${veces}` : texto;
+}
+
 function initStars() {
     const stars = document.querySelectorAll('.star');
     stars.forEach(star => {
@@ -274,9 +297,9 @@ async function cargarMisPeliculas() {
         };
         records.sort((a, b) => fechaOrden(b) - fechaOrden(a));
 
-        const countPendiente = records.filter(r => (r.estado || 'Pendiente') === 'Pendiente').length;
-        const countCasa = records.filter(r => r.estado === 'En casa').length;
-        const countCine = records.filter(r => r.estado === 'En el cine').length;
+        const countPendiente = records.filter(r => estadoDe(r) === 'Pendiente').length;
+        const countCasa = records.filter(vistaEnCasa).length;
+        const countCine = records.filter(vistaEnCine).length;
 
         // Actualizar badges numéricos en las pestañas
         const bPendiente = document.getElementById('badgePendiente');
@@ -305,11 +328,14 @@ async function cargarMisPeliculas() {
         const mapaGeneros = {};
 
         records.forEach(pelicula => {
-            const estado = pelicula.estado || 'Pendiente';
-            if (estado === 'En casa' || estado === 'En el cine') {
+            const estado = estadoDe(pelicula);
+            const enCasa = vistaEnCasa(pelicula);
+            const enCine = vistaEnCine(pelicula);
+            if (enCasa || enCine) {
                 totalVistas++;
                 const duracion = pelicula.duracion_media || 120;
-                totalMinutos += duracion;
+                // Cada visionado suma su duración (una película vista dos veces cuenta doble)
+                totalMinutos += duracion * Math.max(1, vecesEnCasa(pelicula) + vecesEnCine(pelicula));
             }
 
             if (pelicula.generos) {
@@ -320,32 +346,28 @@ async function cargarMisPeliculas() {
 
             const releaseDate = pelicula.fecha_estreno || pelicula.release_date || '';
             const yearForCard = releaseDate ? releaseDate.split('-')[0] : 'Sin fecha';
-            const statusClass = 'status-' + estado.toLowerCase().replace(/ /g, '').replace('í', 'i');
 
-            const card = document.createElement('div');
-            card.className = 'card';
-            card.onclick = () => mostrarDetalle(pelicula, true);
-
-            const displayEstado = estado === 'En casa' ? 'CASA' : (estado === 'En el cine' ? 'CINE' : (estado === 'Pendiente' ? 'PDTE.' : estado.toUpperCase()));
-
-            card.innerHTML = `
-                <img src="${pelicula.poster_url || 'https://via.placeholder.com/500x750?text=No+Image'}" alt="${pelicula.titulo}">
-                <div class="card-info">
-                    <div class="card-title">${pelicula.titulo}</div>
-                    <div class="card-year">
-                        <span>${yearForCard}</span>
-                        <span class="status-badge ${statusClass}">${displayEstado}</span>
+            // Cada pestaña lleva su propia tarjeta, con la etiqueta de esa pestaña
+            const crearCard = (statusClass, displayEstado) => {
+                const card = document.createElement('div');
+                card.className = 'card';
+                card.onclick = () => mostrarDetalle(pelicula, true);
+                card.innerHTML = `
+                    <img src="${pelicula.poster_url || 'https://via.placeholder.com/500x750?text=No+Image'}" alt="${pelicula.titulo}">
+                    <div class="card-info">
+                        <div class="card-title">${pelicula.titulo}</div>
+                        <div class="card-year">
+                            <span>${yearForCard}</span>
+                            <span class="status-badge ${statusClass}">${displayEstado}</span>
+                        </div>
                     </div>
-                </div>
-            `;
+                `;
+                return card;
+            };
 
-            if (estado === 'Pendiente') {
-                gridPendiente.appendChild(card);
-            } else if (estado === 'En casa') {
-                gridCasa.appendChild(card);
-            } else if (estado === 'En el cine') {
-                gridCine.appendChild(card);
-            }
+            if (estado === 'Pendiente') gridPendiente.appendChild(crearCard('status-pendiente', 'PDTE.'));
+            if (enCasa) gridCasa.appendChild(crearCard('status-encasa', etiquetaVeces('CASA', vecesEnCasa(pelicula))));
+            if (enCine) gridCine.appendChild(crearCard('status-enelcine', etiquetaVeces('CINE', vecesEnCine(pelicula))));
         });
 
         // Asegurar que la pestaña activa seleccionada se muestre
@@ -543,10 +565,18 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
                     </div>
                 `;
             } else {
-                const displayEstado = estadoActual === 'En casa' ? 'CASA' : (estadoActual === 'En el cine' ? 'CINE' : (estadoActual === 'Pendiente' ? 'PDTE.' : estadoActual.toUpperCase()));
+                const badges = [];
+                if (vistaEnCasa(peliculaActual)) badges.push(`<span class="status-badge status-encasa">${etiquetaVeces('CASA', vecesEnCasa(peliculaActual))}</span>`);
+                if (vistaEnCine(peliculaActual)) badges.push(`<span class="status-badge status-enelcine">${etiquetaVeces('CINE', vecesEnCine(peliculaActual))}</span>`);
+                if (badges.length === 0) badges.push(`<span class="status-badge ${statusClass}">${estadoActual.toUpperCase()}</span>`);
                 actionButtons = `
                     <div class="movie-controls">
-                        <span class="status-badge ${statusClass}">${displayEstado}</span>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">${badges.join('')}</div>
+                        <div style="margin-top:20px; font-size:0.9rem; color:var(--text-muted);">¿La has vuelto a ver?</div>
+                        <div class="btn-group" style="margin-top:10px; display:flex; gap:10px;">
+                            <button class="btn-casa" style="flex:1" onclick="cambiarEstado('En casa')">🏠 Otra vez en casa</button>
+                            <button class="btn-cine" style="flex:1" onclick="cambiarEstado('En el cine')">📽️ Otra vez en el cine</button>
+                        </div>
                     </div>
                 `;
             }
@@ -583,37 +613,50 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
     }
 }
 
-async function cambiarEstado(nuevoEstado) {
-    if (!peliculaActual || !peliculaActual.id) return;
+let guardandoVisionado = false;
 
+// Registra un visionado ('En casa' o 'En el cine'): la primera vez desde Pendientes
+// o, si ya estaba vista, otra vez más (en el mismo sitio o en el otro).
+async function cambiarEstado(tipo) {
+    if (!peliculaActual || !peliculaActual.id || guardandoVisionado) return;
+    if (tipo !== 'En casa' && tipo !== 'En el cine') return;
+
+    const yaVista = estadoDe(peliculaActual) !== 'Pendiente';
+    if (yaVista) {
+        const titulo = peliculaActual.titulo || peliculaActual.title || '';
+        const donde = tipo === 'En casa' ? 'en casa' : 'en el cine';
+        if (!confirm(`¿Has vuelto a ver «${titulo}» ${donde}? Se añadirá un visionado más.`)) return;
+    }
+
+    guardandoVisionado = true;
     try {
-        const data = { estado: nuevoEstado };
+        const numCasa = (yaVista ? vecesEnCasa(peliculaActual) : (peliculaActual.num_casa || 0)) + (tipo === 'En casa' ? 1 : 0);
+        const numCine = (yaVista ? vecesEnCine(peliculaActual) : (peliculaActual.num_cine || 0)) + (tipo === 'En el cine' ? 1 : 0);
 
-        // Guardar el momento en que se marca como vista (para ordenar las listas)
-        if (nuevoEstado === 'En casa' || nuevoEstado === 'En el cine') {
-            data.fecha_vista = new Date().toISOString().replace('T', ' ');
-        }
-
-        // Incrementar contadores si se marca como vista
-        if (nuevoEstado === 'En casa') {
-            data.num_casa = (peliculaActual.num_casa || 0) + 1;
-        } else if (nuevoEstado === 'En el cine') {
-            data.num_cine = (peliculaActual.num_cine || 0) + 1;
-        }
+        const data = {
+            // Igual que MiDVDPedia: si se ha visto alguna vez en casa queda «En casa»
+            // y las veces en el cine se llevan en num_cine (sale en las dos pestañas)
+            estado: numCasa > 0 ? 'En casa' : 'En el cine',
+            num_casa: numCasa,
+            num_cine: numCine,
+            // Momento del último visionado (para ordenar las listas)
+            fecha_vista: new Date().toISOString().replace('T', ' ')
+        };
 
         await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, data);
 
         // Actualizar estado local
         peliculaActual = { ...peliculaActual, ...data };
-        mostrarAvisoGuardado();
+        mostrarAvisoGuardado(yaVista ? "✓ +1 VISIONADO" : undefined);
 
-        if (nuevoEstado === 'En casa' || nuevoEstado === 'En el cine') {
-            setTimeout(mostrarFinishModal, 500);
-        }
+        setTimeout(mostrarFinishModal, 500);
 
         mostrarDetalle(peliculaActual, true);
     } catch (error) {
         console.error("Error al cambiar estado:", error);
+        alert("No se pudo guardar el visionado: " + error.message);
+    } finally {
+        guardandoVisionado = false;
     }
 }
 

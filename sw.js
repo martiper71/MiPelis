@@ -1,4 +1,6 @@
-const CACHE_NAME = 'mis-pelis-v7';
+// Todas las apps del dominio comparten las cachés: al activar solo se borran las que empiezan por CACHE_PREFIX
+const CACHE_PREFIX = 'mis-pelis-';
+const CACHE_NAME = 'mis-pelis-v8';
 const ASSETS = [
     './',
     './index.html',
@@ -26,7 +28,7 @@ self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys().then(keys => {
             return Promise.all(
-                keys.filter(key => key !== CACHE_NAME)
+                keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
                     .map(key => caches.delete(key))
             );
         }).then(() => self.clients.claim())
