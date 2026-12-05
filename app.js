@@ -55,6 +55,12 @@ function posterVacio(titulo) {
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
+// Las carátulas se guardan en w500; en tamaño pequeño basta una versión menor de TMDB
+// (con cientos de carátulas, w500 llena la memoria de Safari en el iPhone)
+function posterMiniatura(url, tamaño = 'w342') {
+    return String(url || '').replace(/(image\.tmdb\.org\/t\/p\/)(w500|w780|original)\//, `$1${tamaño}/`);
+}
+
 // Pone la carátula en un <img>; si no hay o no carga, la de reserva
 function prepararPoster(img, src, titulo) {
     img.onerror = () => { img.onerror = null; img.src = posterVacio(titulo); };
@@ -109,14 +115,21 @@ function mostrarEsqueletos(grid, n = 12) {
 // Pinta una rejilla reutilizando las tarjetas que ya estaban con la misma clave, para que al
 // refrescar no parpadee: solo se crean (y se animan) las nuevas o las que han cambiado.
 // elementos: [{ clave, crear }]
+// Solo se animan las primeras tarjetas nuevas y solo si la rejilla está a la vista. En una
+// pestaña oculta la animación no llega a correr y arrancaría a la vez en todas al abrirla:
+// con cientos de tarjetas (p. ej. «En casa») eso agota la memoria de Safari en el iPhone.
+const MAX_TARJETAS_ANIMADAS = 12;
 function pintarRejilla(grid, elementos) {
     const previas = new Map();
     grid.querySelectorAll(':scope > .card[data-clave]').forEach(c => previas.set(c.dataset.clave, c));
+    let animables = grid.getClientRects().length > 0 ? MAX_TARJETAS_ANIMADAS : 0;
     const tarjetas = elementos.map(({ clave, crear }) => {
         let card = previas.get(clave);
         if (!card) {
             card = crear();
             card.dataset.clave = clave;
+            if (animables > 0) animables--;
+            else card.classList.remove('entrando');
         }
         return card;
     });
@@ -509,7 +522,7 @@ async function cargarMisPeliculas() {
 
             // Cada pestaña lleva su propia tarjeta; la etiqueta solo sale si se ha visto más de una vez
             const crearCard = chip => crearTarjeta({
-                poster: pelicula.poster_url,
+                poster: posterMiniatura(pelicula.poster_url),
                 titulo: pelicula.titulo,
                 año: yearForCard,
                 chip,
@@ -1142,7 +1155,7 @@ function renderEstadisticas() {
             const item = crearEl('button', 'mes-item');
             item.type = 'button';
             const img = document.createElement('img');
-            prepararPoster(img, v.pelicula.poster_url, v.pelicula.titulo);
+            prepararPoster(img, posterMiniatura(v.pelicula.poster_url, 'w185'), v.pelicula.titulo);
             img.alt = '';
             img.loading = 'lazy';
             item.appendChild(img);

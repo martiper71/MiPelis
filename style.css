@@ -380,8 +380,9 @@ input:focus {
     color: var(--primary);
 }
 
+/* Solo opacidad: desplazar un panel con cientos de tarjetas pesa mucho en el iPhone */
 .tab-content {
-    animation: fadeIn 0.3s ease-out;
+    animation: aparecer 0.3s ease-out;
 }
 
 /* ==========================================================================
@@ -483,8 +484,7 @@ input:focus {
     font-weight: 700;
     color: white;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    /* Sin backdrop-filter: con el fondo casi opaco no se nota y en cada tarjeta pesa en el iPhone */
 }
 
 .card-chip .icon {
@@ -1346,6 +1346,16 @@ input:focus {
     }
 }
 
+@keyframes aparecer {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
 @keyframes slideUp {
     from {
         opacity: 0;
@@ -1525,40 +1535,11 @@ input:focus {
         height: 14px;
     }
 
+    /* 2 tarjetas por fila en cualquier iPhone en vertical (de 320 a 430 px); con ese
+       tamaño las tarjetas usan la letra y los chips de escritorio */
     .results-grid {
-        grid-template-columns: repeat(auto-fill, minmax(min(100px, 100%), 1fr));
-        gap: 18px 10px;
-    }
-
-    .card {
-        gap: 7px;
-    }
-
-    .card-poster {
-        border-radius: 10px;
-    }
-
-    .card-title {
-        font-size: 0.8rem;
-    }
-
-    .card-year {
-        font-size: 0.72rem;
-    }
-
-    .card-chip {
-        padding: 2px 7px;
-        font-size: 0.64rem;
-    }
-
-    .chip-arriba {
-        top: 6px;
-        left: 6px;
-    }
-
-    .chip-abajo {
-        right: 6px;
-        bottom: 6px;
+        grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+        gap: 22px 14px;
     }
 
     .search-container button {
