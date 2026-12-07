@@ -67,6 +67,34 @@ function prepararPoster(img, src, titulo) {
     img.src = src || posterVacio(titulo);
 }
 
+// --- DIRECCIÓN Y REPARTO ---
+
+const MAX_REPARTO = 15;      // actores en la tira de la ficha
+const MAX_FILMOGRAFIA = 12;  // películas de cada sección de una persona antes de «Ver las N»
+
+// 'Christopher Nolan' → 'CN'
+function iniciales(nombre) {
+    const palabras = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+    if (palabras.length === 0) return '?';
+    const letras = palabras.length > 1 ? palabras[0][0] + palabras[palabras.length - 1][0] : palabras[0][0];
+    return letras.toUpperCase();
+}
+
+// Foto redonda de una persona de TMDB; debajo van sus iniciales, que se ven si no hay foto
+// o si no carga (el <img> se quita)
+function avatarPersona(persona, tamaño = 'w185') {
+    const foto = persona.profile_path
+        ? `<img src="https://image.tmdb.org/t/p/${tamaño}${escaparHtml(persona.profile_path)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`
+        : '';
+    return `<span class="avatar" aria-hidden="true">${escaparHtml(iniciales(persona.name))}${foto}</span>`;
+}
+
+// Quita repetidos (la misma persona o película puede salir varias veces en los créditos)
+function unicosPorId(lista) {
+    const vistos = new Set();
+    return lista.filter(x => x && !vistos.has(x.id) && vistos.add(x.id));
+}
+
 // Tarjeta de película: carátula, título y año, con un chip opcional sobre la carátula
 // chip: { clase, icono, texto }
 function crearTarjeta({ poster, titulo, año, chip, alPulsar }) {
@@ -695,8 +723,8 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
     const tmdbId = peliculaActual.tmdb_id || peliculaActual.id;
     const generosGuardados = peliculaActual.generos ? peliculaActual.generos.split(', ').filter(Boolean) : [];
 
-    // Título, datos y sinopsis (igual antes y después de llegar los datos de TMDB)
-    const cabecera = (año, duracion, generos) => `
+    // Título, datos, dirección y sinopsis (igual antes y después de llegar los datos de TMDB)
+    const cabecera = (año, duracion, generos, directores = []) => `
         <h2 class="detail-title">${escaparHtml(titulo)}</h2>
         <div class="detail-meta">
             <span>${icono('calendar')} ${escaparHtml(año)}</span>
@@ -704,6 +732,11 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
             ${duracion > 0 ? `<span>${icono('clock')} ${formatoDuracion(duracion)}</span>` : ''}
         </div>
         ${generos.length ? `<div class="detail-genres">${generos.map(g => `<span class="genre-chip">${escaparHtml(g)}</span>`).join('')}</div>` : ''}
+        ${directores.length ? `
+        <div class="detail-directores">
+            <span class="credits-label">Dirección</span>
+            ${directores.map(d => `<button class="persona-chip" onclick="abrirPersona(${Number(d.id)}, 'direccion')">${avatarPersona(d)}<span>${escaparHtml(d.name)}</span></button>`).join('')}
+        </div>` : ''}
         <p class="detail-synopsis">${escaparHtml(sinopsis)}</p>`;
 
     const otraPelicula = prepararFondoDetalle(tmdbId);
@@ -724,7 +757,8 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
     if (otraPelicula || estabaCerrada) detailView.scrollTop = 0;
 
     try {
-        const url = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${API_KEY}&language=es-ES`;
+        // Con los créditos en la misma petición (dirección y reparto)
+        const url = `https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${API_KEY}&language=es-ES&append_to_response=credits`;
         const response = await fetch(url);
         const fullData = await response.json();
         if (turno !== detalleActual) return;
@@ -736,6 +770,28 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
         const fechaReal = fullData.release_date || peliculaActual.fecha_estreno || peliculaActual.release_date;
         const yearReal = fechaReal ? fechaReal.split('-')[0] : 'Sin fecha';
         const generos = Array.isArray(fullData.genres) ? fullData.genres.map(g => g.name) : generosGuardados;
+
+        const creditos = fullData.credits || {};
+        const directores = unicosPorId((creditos.crew || []).filter(c => c.job === 'Director'));
+        const reparto = unicosPorId((creditos.cast || []).slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999)))
+            .slice(0, MAX_REPARTO);
+        // Para enseñar el nombre y la foto al instante al abrir a una de estas personas
+        [...directores, ...reparto].forEach(p => personasConocidas.set(p.id, { name: p.name, profile_path: p.profile_path }));
+
+        const bloqueReparto = reparto.length ? `
+            <section class="detail-reparto">
+                <div class="credits-titulo">Reparto</div>
+                <ul class="reparto-lista">
+                    ${reparto.map(a => `<li>
+                        <button class="reparto-item" onclick="abrirPersona(${Number(a.id)}, 'reparto')">
+                            ${avatarPersona(a)}
+                            <span class="reparto-nombre">${escaparHtml(a.name)}</span>
+                            ${a.character ? `<span class="reparto-personaje">${escaparHtml(a.character)}</span>` : ''}
+                        </button>
+                    </li>`).join('')}
+                </ul>
+            </section>
+        ` : '';
 
         let actionButtons = '';
         if (!esDeColeccion) {
@@ -811,9 +867,10 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
         detailBody.innerHTML = `
             <img class="detail-poster" alt="">
             <div class="detail-info">
-                ${cabecera(yearReal, duracion, generos)}
+                ${cabecera(yearReal, duracion, generos, directores)}
                 ${actionButtons}
                 ${reseña}
+                ${bloqueReparto}
                 ${pie}
             </div>
         `;
@@ -1010,7 +1067,7 @@ async function seleccionarPelicula(pelicula) {
 
         await pb.collection(window.CONFIG.COLLECTION_NAME).create(datosParaPB);
         aviso(`«${titulo}» añadida a Pendientes`, 'ok');
-        await cerrarDetalle();
+        await salirDeFicha();
         cargarTendenciasTMDB(true);
     } catch (error) {
         console.error('Error al guardar:', error);
@@ -1018,7 +1075,12 @@ async function seleccionarPelicula(pelicula) {
     }
 }
 
+// Cierra la ficha y todo lo que se haya abierto desde ella (personas y otras películas)
 async function cerrarDetalle() {
+    detalleActual++; // una ficha que aún se estaba cargando ya no se abre
+    historialFicha = [];
+    cerrarVistaPersona();
+    actualizarBotonVolver();
     document.getElementById('detailView').style.display = 'none';
     document.body.style.overflow = estadisticasAbiertas ? 'hidden' : 'auto';
     peliculaActual = null;
@@ -1030,6 +1092,309 @@ async function cerrarDetalle() {
         renderEstadisticas();
         vista.scrollTop = scroll;
     }
+}
+
+// --- PERSONAS (DIRECCIÓN Y REPARTO) Y NAVEGACIÓN ENTRE FICHAS ---
+//
+// Desde la ficha se abre una persona (encima) y desde su filmografía otra película (la
+// ficha cambia de película), y así sucesivamente. historialFicha guarda las pantallas que
+// han quedado debajo para volver atrás; se alternan: película, persona, película...
+// Si la última es una película, la persona está encima; si no, la ficha.
+let historialFicha = [];
+let personaMostrada = null;          // { id, rol, expandidas: Set } de la vista de persona
+let turnoPersona = 0;                // para ignorar respuestas de una persona que ya se ha cambiado
+const cachePersonas = new Map();     // id → datos de TMDB (con su filmografía)
+const personasConocidas = new Map(); // id → { name, profile_path } de los créditos ya vistos
+
+const OFICIOS = {
+    Acting: 'Interpretación', Directing: 'Dirección', Writing: 'Guion', Production: 'Producción',
+    Camera: 'Fotografía', Editing: 'Montaje', Sound: 'Sonido', Art: 'Dirección artística',
+    'Costume & Make-Up': 'Vestuario y maquillaje', 'Visual Effects': 'Efectos visuales',
+    Lighting: 'Iluminación', Crew: 'Equipo técnico'
+};
+
+// Apariciones como sí mismo (documentales, making of...): no cuentan como interpretación
+const COMO_SI_MISMO = /^\s*(self|himself|herself|themselves|él mismo|ella misma|s[ií] mism[oa]|ell[oa]s mism[oa]s)\b/i;
+
+// Referencia mínima a la película de la ficha para volver a ella: al reabrirla,
+// mostrarDetalle la busca en la colección y así se ve tal como esté entonces
+function refPelicula(p) {
+    return {
+        id: Number(p.collectionId ? p.tmdb_id : (p.id || p.tmdb_id)),
+        title: p.titulo || p.title || p.name || '',
+        poster_url: p.poster_url || '',
+        poster_path: p.poster_path || null,
+        release_date: p.fecha_estreno || p.release_date || '',
+        overview: p.sinopsis || p.overview || '',
+        vote_average: p.puntuacion_tmdb || p.vote_average || 0
+    };
+}
+
+function actualizarBotonVolver() {
+    document.getElementById('detailBack').classList.toggle('hidden', historialFicha.length === 0);
+}
+
+// Prepara la ficha para otra película: sin la anterior asomando mientras llegan los datos
+function vaciarFicha(tmdbId) {
+    if (prepararFondoDetalle(tmdbId)) document.getElementById('detailBody').innerHTML = '';
+    document.getElementById('detailView').scrollTop = 0;
+}
+
+// Desde la ficha (botón de dirección o del reparto)
+function abrirPersona(id, rol) {
+    if (!peliculaActual) return;
+    historialFicha.push({
+        tipo: 'pelicula',
+        pelicula: refPelicula(peliculaActual),
+        scroll: document.getElementById('detailView').scrollTop
+    });
+    actualizarBotonVolver();
+    mostrarPersona(Number(id), rol);
+}
+
+// Desde la filmografía de una persona
+function abrirPeliculaDesdePersona(pelicula) {
+    if (!personaMostrada) return;
+    historialFicha.push({
+        tipo: 'persona',
+        id: personaMostrada.id,
+        rol: personaMostrada.rol,
+        expandidas: [...personaMostrada.expandidas],
+        scroll: document.getElementById('personView').scrollTop
+    });
+    actualizarBotonVolver();
+    vaciarFicha(pelicula.id);
+    cerrarVistaPersona();
+    mostrarDetalle(pelicula, false);
+}
+
+async function volverAtras() {
+    const anterior = historialFicha.pop();
+    actualizarBotonVolver();
+    if (!anterior) return cerrarDetalle();
+
+    if (anterior.tipo === 'persona') {
+        return mostrarPersona(anterior.id, anterior.rol, anterior);
+    }
+
+    // Debajo de la persona sigue la ficha; solo hay que volver a pintarla si es de otra película
+    const otra = prepararFondoDetalle(anterior.pelicula.id);
+    if (otra) document.getElementById('detailBody').innerHTML = '';
+    cerrarVistaPersona();
+    if (otra) {
+        await mostrarDetalle(anterior.pelicula, false);
+        document.getElementById('detailView').scrollTop = anterior.scroll;
+    }
+}
+
+// Tras añadir o eliminar una película: si se llegó a ella desde una persona, se vuelve a
+// la persona (con la etiqueta ya al día); si no, se cierra la ficha
+function salirDeFicha() {
+    return historialFicha.length > 0 ? volverAtras() : cerrarDetalle();
+}
+
+function cerrarVistaPersona() {
+    turnoPersona++;
+    personaMostrada = null;
+    document.getElementById('personView').style.display = 'none';
+}
+
+async function datosPersona(id) {
+    if (cachePersonas.has(id)) return cachePersonas.get(id);
+    const res = await fetch(`https://api.themoviedb.org/3/person/${id}?api_key=${API_KEY}&language=es-ES&append_to_response=movie_credits`);
+    if (!res.ok) throw new Error(`TMDB ${res.status}`);
+    const datos = await res.json();
+    cachePersonas.set(id, datos);
+    return datos;
+}
+
+// tmdb_id → 'vista' | 'pendiente' de toda la colección (consulta ligera y siempre al día:
+// misPeliculas solo se refresca al cerrar la ficha)
+async function estadosColeccion() {
+    const estados = new Map();
+    const anotar = r => estados.set(String(r.tmdb_id), estadoDe(r) === 'Pendiente' ? 'pendiente' : 'vista');
+    if (!pb.authStore.isValid || !pb.authStore.model) return estados;
+    try {
+        const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
+            filter: `user = "${pb.authStore.model.id}"`,
+            fields: 'tmdb_id,estado'
+        });
+        records.forEach(anotar);
+    } catch (e) {
+        console.error('Error al consultar la colección:', e);
+        misPeliculas.forEach(anotar);
+    }
+    return estados;
+}
+
+// Más recientes primero; las que aún no tienen fecha, al final
+function ordenarFilmografia(lista) {
+    return lista.slice().sort((a, b) => {
+        const fa = a.release_date || '', fb = b.release_date || '';
+        if (!fa !== !fb) return fa ? -1 : 1;
+        return fb.localeCompare(fa) || (b.popularity || 0) - (a.popularity || 0);
+    });
+}
+
+// 'AAAA-MM-DD' de nacimiento → años cumplidos hasta hoy o hasta 'hasta'
+function edad(nacimiento, hasta) {
+    const [a1, m1, d1] = String(nacimiento).split('-').map(Number);
+    const fin = hasta ? String(hasta).split('-').map(Number) : fechaLocal(new Date()).split('-').map(Number);
+    if (!a1 || !fin[0]) return null;
+    return fin[0] - a1 - ((fin[1] < m1 || (fin[1] === m1 && fin[2] < d1)) ? 1 : 0);
+}
+
+// opciones: { scroll, expandidas } para volver a una persona tal como se dejó
+async function mostrarPersona(id, rol, { scroll = 0, expandidas = [] } = {}) {
+    const vista = document.getElementById('personView');
+    const cuerpo = document.getElementById('personBody');
+    const turno = ++turnoPersona;
+    personaMostrada = { id, rol, expandidas: new Set(expandidas) };
+
+    const conocida = cachePersonas.get(id) || personasConocidas.get(id);
+    document.getElementById('personViewTitle').textContent = conocida?.name || '';
+    // Al volver a la persona que ya estaba pintada se enseña tal cual; si no, tarjetas de carga
+    const yaPintada = cuerpo.dataset.persona === String(id);
+    if (!yaPintada) {
+        cuerpo.dataset.persona = String(id);
+        cuerpo.dataset.firma = '';
+        cuerpo.innerHTML = '';
+        const grid = crearEl('div', 'results-grid person-cargando');
+        cuerpo.appendChild(grid);
+        mostrarEsqueletos(grid, 6);
+    }
+    vista.style.display = 'block';
+    vista.scrollTop = yaPintada ? scroll : 0;
+
+    try {
+        const [persona, estados] = await Promise.all([datosPersona(id), estadosColeccion()]);
+        if (turno !== turnoPersona) return;
+        // Solo se repinta si ha cambiado algo de su filmografía en tu colección (p. ej. al
+        // añadir una de sus películas), para que las carátulas no parpadeen
+        const firma = firmaPersona(persona, estados);
+        if (!yaPintada || cuerpo.dataset.firma !== firma) {
+            pintarPersona(persona, estados);
+            cuerpo.dataset.firma = firma;
+        }
+        vista.scrollTop = scroll;
+    } catch (error) {
+        console.error('Error al cargar la persona:', error);
+        if (turno !== turnoPersona) return;
+        cuerpo.dataset.persona = '';
+        cuerpo.innerHTML = '';
+        cuerpo.appendChild(crearEl('p', 'grid-message', 'No se pudieron cargar sus datos.'));
+    }
+}
+
+// Lo que hay de su filmografía en tu colección, para saber si hay que repintar
+function firmaPersona(persona, estados) {
+    const creditos = persona.movie_credits || {};
+    return [...(creditos.cast || []), ...(creditos.crew || [])]
+        .map(m => estados.has(String(m.id)) ? `${m.id}:${estados.get(String(m.id))}` : '')
+        .filter(Boolean).sort().join(',');
+}
+
+function pintarPersona(persona, estados) {
+    const cuerpo = document.getElementById('personBody');
+    cuerpo.innerHTML = '';
+    document.getElementById('personViewTitle').textContent = persona.name || '';
+
+    // Perfil: foto, oficio, nacimiento y biografía
+    const perfil = crearEl('div', 'person-perfil');
+    perfil.insertAdjacentHTML('beforeend', avatarPersona(persona, 'h632'));
+    const datos = crearEl('div', 'person-datos');
+    if (OFICIOS[persona.known_for_department]) {
+        datos.appendChild(crearEl('span', 'genre-chip person-oficio', OFICIOS[persona.known_for_department]));
+    }
+    const dato = (nombreIcono, texto) => {
+        const el = crearEl('span', 'person-dato');
+        el.innerHTML = icono(nombreIcono);
+        el.appendChild(document.createTextNode(texto));
+        datos.appendChild(el);
+    };
+    if (persona.birthday) {
+        const años = persona.deathday ? null : edad(persona.birthday);
+        dato('calendar', `Nació el ${fechaLarga(persona.birthday)}` + (años !== null ? ` · ${años} años` : ''));
+    }
+    if (persona.place_of_birth) dato('pin', persona.place_of_birth);
+    if (persona.deathday) {
+        const años = persona.birthday ? edad(persona.birthday, persona.deathday) : null;
+        dato('calendar', `Murió el ${fechaLarga(persona.deathday)}` + (años !== null ? ` · a los ${años} años` : ''));
+    }
+    perfil.appendChild(datos);
+    cuerpo.appendChild(perfil);
+
+    if (persona.biography) {
+        const bio = crearEl('p', 'person-bio', persona.biography);
+        cuerpo.appendChild(bio);
+        // «Leer más» solo si el texto no cabe en las líneas que se enseñan
+        if (bio.scrollHeight > bio.clientHeight + 2) {
+            const mas = crearEl('button', 'btn-leer-mas', 'Leer más');
+            mas.type = 'button';
+            mas.addEventListener('click', () => {
+                const abierta = bio.classList.toggle('abierta');
+                mas.textContent = abierta ? 'Leer menos' : 'Leer más';
+            });
+            cuerpo.appendChild(mas);
+        }
+    }
+
+    // Filmografía: primero la sección del papel por el que se ha abierto
+    const creditos = persona.movie_credits || {};
+    const secciones = [
+        { clave: 'direccion', titulo: 'Dirección', lista: (creditos.crew || []).filter(c => c.job === 'Director') },
+        { clave: 'reparto', titulo: 'Interpretación', lista: (creditos.cast || []).filter(c => !COMO_SI_MISMO.test(c.character || '')) }
+    ]
+        .map(s => ({ ...s, lista: ordenarFilmografia(unicosPorId(s.lista.filter(m => !m.adult))) }))
+        .filter(s => s.lista.length > 0);
+    const primera = personaMostrada?.rol || (persona.known_for_department === 'Directing' ? 'direccion' : 'reparto');
+    secciones.sort((a, b) => (b.clave === primera) - (a.clave === primera));
+
+    if (secciones.length === 0) {
+        cuerpo.appendChild(crearEl('p', 'grid-message', 'No hay películas suyas en TMDB.'));
+        return;
+    }
+
+    secciones.forEach(s => {
+        const seccion = crearEl('section', 'person-seccion');
+        const cabecera = crearEl('h3', 'mes-titulo', s.titulo);
+        const vistas = s.lista.filter(m => estados.get(String(m.id)) === 'vista').length;
+        const n = s.lista.length;
+        cabecera.appendChild(crearEl('span', 'mes-cuenta',
+            `${n} ${n === 1 ? 'película' : 'películas'}` + (vistas ? ` · has visto ${vistas}` : '')));
+        const grid = crearEl('div', 'results-grid');
+        const verTodas = crearEl('button', 'btn-ghost btn-ver-todas', `Ver las ${n} películas`);
+        verTodas.type = 'button';
+        seccion.append(cabecera, grid, verTodas);
+        cuerpo.appendChild(seccion);
+
+        const pintar = () => {
+            const todas = !!personaMostrada?.expandidas.has(s.clave);
+            const visibles = todas ? s.lista : s.lista.slice(0, MAX_FILMOGRAFIA);
+            pintarRejilla(grid, visibles.map(m => ({ clave: String(m.id), crear: () => tarjetaFilmografia(m, estados.get(String(m.id))) })));
+            verTodas.classList.toggle('hidden', todas || n <= MAX_FILMOGRAFIA);
+        };
+        verTodas.addEventListener('click', () => {
+            personaMostrada?.expandidas.add(s.clave);
+            pintar();
+        });
+        pintar();
+    });
+}
+
+// Tarjeta de la filmografía, con lo que es en tu colección
+function tarjetaFilmografia(pelicula, estado) {
+    const chips = {
+        vista: { clase: 'chip-arriba chip-vista', icono: 'check', texto: 'Vista' },
+        pendiente: { clase: 'chip-arriba chip-pendiente', icono: 'pendiente', texto: 'Pendiente' }
+    };
+    return crearTarjeta({
+        poster: pelicula.poster_path ? `https://image.tmdb.org/t/p/w342${pelicula.poster_path}` : '',
+        titulo: pelicula.title || pelicula.name,
+        año: pelicula.release_date ? pelicula.release_date.split('-')[0] : 'Sin fecha',
+        chip: chips[estado] || null,
+        alPulsar: () => abrirPeliculaDesdePersona(pelicula)
+    });
 }
 
 // --- ESTADÍSTICAS POR MES Y AÑO ---
@@ -1263,7 +1628,10 @@ function renderEstadisticas() {
 document.getElementById('statsView').addEventListener('scroll', ocultarTooltipGrafico, { passive: true });
 
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && estadisticasAbiertas && document.getElementById('detailView').style.display !== 'block') {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('personView').style.display === 'block') {
+        volverAtras();
+    } else if (estadisticasAbiertas && document.getElementById('detailView').style.display !== 'block') {
         cerrarEstadisticas();
     }
 });
@@ -1274,7 +1642,7 @@ async function borrarPelicula(id, titulo) {
     try {
         await pb.collection(window.CONFIG.COLLECTION_NAME).delete(id);
         aviso(`«${titulo}» eliminada`, 'ok');
-        cerrarDetalle();
+        salirDeFicha();
     } catch (error) {
         console.error('Error al eliminar:', error);
         aviso('No se pudo eliminar: ' + error.message, 'error');

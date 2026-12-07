@@ -515,6 +515,15 @@ input:focus {
     background: rgba(79, 70, 229, 0.92);
 }
 
+/* Filmografía de una persona: lo que ya está en tu colección */
+.chip-vista {
+    background: rgba(22, 163, 74, 0.92);
+}
+
+.chip-pendiente {
+    background: rgba(234, 88, 12, 0.92);
+}
+
 /* Tarjetas de carga */
 .card.skeleton {
     cursor: default;
@@ -1172,6 +1181,166 @@ input:focus {
     height: 20px;
 }
 
+/* Volver (a la izquierda, simétrico a cerrar) */
+.back-btn-volver {
+    right: auto;
+    left: 16px;
+}
+
+.back-btn-volver:hover {
+    transform: translateX(-2px);
+}
+
+.icon-atras {
+    transform: rotate(180deg);
+}
+
+/* ==========================================================================
+   DIRECCIÓN Y REPARTO (FICHA)
+   ========================================================================== */
+
+/* Foto redonda de una persona; las iniciales quedan debajo por si no hay foto */
+.avatar {
+    position: relative;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: linear-gradient(135deg, #e0e7ff, #f1f5f9);
+    color: #818cf8;
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+}
+
+.avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+}
+
+.detail-directores {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: -6px 0 20px;
+}
+
+.credits-label,
+.credits-titulo {
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+}
+
+.credits-label {
+    margin-right: 2px;
+}
+
+.persona-chip {
+    padding: 3px 14px 3px 3px;
+    gap: 8px;
+    background: var(--surface);
+    color: var(--text-main);
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+.persona-chip:hover {
+    background: var(--surface);
+    border-color: #c7d2fe;
+    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.12);
+}
+
+.persona-chip .avatar {
+    width: 30px;
+    height: 30px;
+    font-size: 0.66rem;
+}
+
+.detail-reparto {
+    margin-top: 28px;
+}
+
+.credits-titulo {
+    margin-bottom: 4px;
+}
+
+/* Tira deslizable con el reparto principal */
+.reparto-lista {
+    list-style: none;
+    margin: 0 -6px;
+    padding: 4px 6px 10px;
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+}
+
+.reparto-lista li {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+}
+
+.reparto-item {
+    width: 98px;
+    height: 100%;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 8px 4px;
+    background: transparent;
+    color: var(--text-main);
+    border-radius: 14px;
+    text-align: center;
+}
+
+.reparto-item:hover {
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+}
+
+.reparto-item .avatar {
+    margin-bottom: 4px;
+    box-shadow: 0 6px 14px -6px rgba(15, 23, 42, 0.35);
+}
+
+.reparto-nombre,
+.reparto-personaje {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.25;
+}
+
+.reparto-nombre {
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.reparto-personaje {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
 /* ==========================================================================
    MODALES Y AVISOS
    ========================================================================== */
@@ -1510,8 +1679,16 @@ input:focus {
     }
 
     .detail-meta,
-    .detail-genres {
+    .detail-genres,
+    .detail-directores {
         justify-content: center;
+    }
+
+    /* La tira del reparto llega hasta los bordes de la pantalla */
+    .reparto-lista {
+        margin: 0 -16px;
+        padding: 4px 16px 10px;
+        scroll-padding: 0 16px;
     }
 
     .detail-synopsis {
@@ -1529,6 +1706,11 @@ input:focus {
     .back-btn {
         top: 12px;
         right: 12px;
+    }
+
+    .back-btn-volver {
+        right: auto;
+        left: 12px;
     }
 }
 
@@ -1981,5 +2163,136 @@ input:focus {
 
     .bar-value {
         font-size: 0.65rem;
+    }
+}
+
+/* ==========================================================================
+   PERSONA: DIRECCIÓN O REPARTO, CON SU FILMOGRAFÍA
+   ========================================================================== */
+
+.person-view {
+    position: fixed;
+    inset: 0;
+    z-index: 1050; /* encima de la ficha (1000) */
+    display: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    background: var(--bg);
+    animation: aparecer 0.25s ease-out;
+}
+
+.person-view .stats-view-header {
+    gap: 12px;
+}
+
+.stats-view-header .person-view-title {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+
+.person-perfil {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-bottom: 18px;
+}
+
+.person-perfil .avatar {
+    width: 132px;
+    height: 132px;
+    font-size: 2.4rem;
+    box-shadow: 0 18px 34px -14px rgba(15, 23, 42, 0.45);
+}
+
+.person-datos {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.person-dato {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.4;
+}
+
+.person-bio {
+    margin: 0;
+    font-size: 0.98rem;
+    line-height: 1.65;
+    color: var(--text-body);
+    white-space: pre-line;
+    display: -webkit-box;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.person-bio.abierta {
+    display: block;
+}
+
+.btn-leer-mas {
+    margin-top: 4px;
+    padding: 6px 0;
+    background: none;
+    color: var(--primary);
+    font-size: 0.9rem;
+}
+
+.btn-leer-mas:hover {
+    background: none;
+    color: var(--primary-hover);
+}
+
+.person-cargando {
+    margin-top: 8px;
+}
+
+.person-seccion {
+    margin-top: 32px;
+}
+
+.person-seccion .results-grid {
+    margin-top: 16px;
+}
+
+.btn-ver-todas {
+    margin: 22px auto 0;
+}
+
+@media (max-width: 640px) {
+    .person-perfil {
+        flex-direction: column;
+        gap: 16px;
+        text-align: center;
+    }
+
+    .person-perfil .avatar {
+        width: 116px;
+        height: 116px;
+    }
+
+    .person-datos {
+        align-items: center;
+    }
+
+    .stats-view-header .person-view-title {
+        font-size: 1.1rem;
     }
 }

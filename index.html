@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=12">
+    <link rel="stylesheet" href="style.css?v=13">
 </head>
 
 <body>
@@ -41,6 +41,7 @@
         <symbol id="i-edit" viewBox="0 0 24 24"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></symbol>
         <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
         <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+        <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
     </svg>
 
     <!-- Pantalla de Inicio (Login / Registro / Reset) -->
@@ -209,12 +210,32 @@
     <div id="detailView" class="detail-view">
         <div id="detailHero" class="detail-hero"></div>
         <div class="detail-content-container">
+            <!-- Volver: solo cuando se ha llegado a esta película desde una persona -->
+            <button id="detailBack" class="back-btn back-btn-volver hidden" onclick="volverAtras()" title="Volver" aria-label="Volver">
+                <svg class="icon icon-atras"><use href="#i-chevron"/></svg>
+            </button>
             <button class="back-btn" onclick="cerrarDetalle()" title="Cerrar" aria-label="Cerrar">
                 <svg class="icon"><use href="#i-x"/></svg>
             </button>
             <div id="detailBody" class="detail-content">
                 <!-- Se llena dinámicamente -->
             </div>
+        </div>
+    </div>
+
+    <!-- Vista de una persona de la dirección o el reparto, con su filmografía (encima de la ficha) -->
+    <div id="personView" class="person-view" role="dialog" aria-modal="true" aria-labelledby="personViewTitle">
+        <div class="stats-view-inner">
+            <div class="stats-view-header">
+                <button class="stats-close" onclick="volverAtras()" title="Volver" aria-label="Volver">
+                    <svg class="icon icon-atras"><use href="#i-chevron"/></svg>
+                </button>
+                <h2 id="personViewTitle" class="person-view-title"></h2>
+                <button class="stats-close" onclick="cerrarDetalle()" title="Cerrar" aria-label="Cerrar">
+                    <svg class="icon"><use href="#i-x"/></svg>
+                </button>
+            </div>
+            <div id="personBody"></div>
         </div>
     </div>
 
@@ -287,7 +308,7 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pocketbase/0.21.1/pocketbase.umd.js"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=16"></script>
 
 </body>
 
