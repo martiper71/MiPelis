@@ -1032,10 +1032,9 @@ input:focus {
 
 .visionados-lista li {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px 12px;
-    padding: 10px 12px;
+    gap: 12px;
+    padding: 6px 6px 6px 12px;
     background: var(--surface);
     border: 1px solid var(--border-soft);
     border-radius: 12px;
@@ -1047,9 +1046,40 @@ input:focus {
     min-width: 56px;
 }
 
+.visionado-texto {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 12px;
+}
+
 .visionado-aprox {
     font-size: 0.75rem;
     color: var(--text-faint);
+}
+
+/* Lápiz para cambiar la fecha de un visionado (área de toque de 40 px) */
+.btn-editar-fecha {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    color: var(--text-faint);
+    border-radius: 10px;
+}
+
+.btn-editar-fecha:hover {
+    background: var(--primary-soft);
+    color: var(--primary);
+}
+
+.btn-editar-fecha .icon {
+    width: 16px;
+    height: 16px;
 }
 
 .review-box {
@@ -1272,6 +1302,44 @@ input:focus {
     font-size: 1.02rem;
     font-weight: 500;
     line-height: 1.5;
+}
+
+.confirm-card .fecha-modal-titulo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 6px;
+    font-size: 1.15rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+}
+
+.fecha-modal-titulo .icon {
+    width: 20px;
+    height: 20px;
+    color: var(--primary);
+}
+
+.confirm-card .fecha-modal-texto {
+    margin: 0 0 16px;
+    font-size: 0.92rem;
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+/* En iOS el campo de fecha nativo no ocupa el ancho ni alinea a la izquierda por sí solo */
+.fecha-input {
+    display: block;
+    width: 100%;
+    min-height: 52px;
+    margin-bottom: 20px;
+    -webkit-appearance: none;
+    appearance: none;
+    text-align: left;
+}
+
+.fecha-input::-webkit-date-and-time-value {
+    text-align: left;
 }
 
 .confirm-actions {

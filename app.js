@@ -756,8 +756,9 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
                     </div>
                 `;
             } else {
-                // Historial de visionados, el más reciente primero
-                const visionados = visionadosDe(peliculaActual).reverse();
+                // Historial de visionados, el más reciente primero (cada uno con su posición
+                // en visionadosDe para poder cambiarle la fecha)
+                const visionados = visionadosDe(peliculaActual).map((v, i) => ({ ...v, indice: i })).reverse();
                 // Sin historial que mostrar, al menos se ve el estado
                 const listaVisionados = visionados.length === 0 ? `<span class="status-badge ${statusClass}">${escaparHtml(estadoActual)}</span>` : `
                     <div class="visionados-box">
@@ -767,8 +768,12 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
                                 const enCasa = v.tipo === 'En casa';
                                 return `<li>
                                     <span class="status-badge ${enCasa ? 'status-encasa' : 'status-enelcine'}">${enCasa ? 'Casa' : 'Cine'}</span>
-                                    <span class="visionado-fecha">${fechaLarga(v.fecha)}</span>
-                                    ${v.aprox ? '<span class="visionado-aprox">fecha aproximada</span>' : ''}
+                                    <span class="visionado-texto">
+                                        <span class="visionado-fecha">${fechaLarga(v.fecha)}</span>
+                                        ${v.aprox ? '<span class="visionado-aprox">fecha aproximada</span>' : ''}
+                                    </span>
+                                    <button class="btn-editar-fecha" onclick="editarFechaVisionado(${v.indice})"
+                                        title="Cambiar fecha" aria-label="Cambiar la fecha del visionado del ${fechaLarga(v.fecha)}">${icono('edit')}</button>
                                 </li>`;
                             }).join('')}
                         </ul>
@@ -875,6 +880,88 @@ async function cambiarEstado(tipo) {
     } catch (error) {
         console.error("Error al cambiar estado:", error);
         aviso("No se pudo guardar el visionado: " + error.message, 'error');
+    } finally {
+        guardandoVisionado = false;
+    }
+}
+
+// Ventana para elegir la fecha de un visionado. Devuelve una promesa con 'AAAA-MM-DD'
+// o null si se cancela.
+function pedirFechaVisionado(visionado, titulo) {
+    return new Promise(resolve => {
+        const modal = document.getElementById('fechaModal');
+        const input = document.getElementById('fechaModalInput');
+        const ok = document.getElementById('fechaOk');
+        const cancelar = document.getElementById('fechaCancel');
+        const donde = visionado.tipo === 'En casa' ? 'en casa' : 'en el cine';
+        document.getElementById('fechaModalTexto').textContent = `«${titulo}», vista ${donde}.`
+            + (visionado.aprox ? ' La fecha que tenía guardada es aproximada.' : '');
+        const hoy = fechaLocal(new Date());
+        input.max = hoy;
+        input.value = visionado.fecha <= hoy ? visionado.fecha : hoy;
+
+        const cerrar = valor => {
+            modal.classList.remove('visible');
+            ok.onclick = cancelar.onclick = modal.onclick = input.onkeydown = null;
+            document.removeEventListener('keydown', alPulsarTecla);
+            resolve(valor);
+        };
+        const aceptar = () => {
+            const fecha = input.value;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return aviso('Elige una fecha.', 'error');
+            if (fecha > hoy) return aviso('La fecha no puede ser posterior a hoy.', 'error');
+            cerrar(fecha);
+        };
+        const alPulsarTecla = e => { if (e.key === 'Escape') cerrar(null); };
+        ok.onclick = aceptar;
+        cancelar.onclick = () => cerrar(null);
+        modal.onclick = e => { if (e.target === modal) cerrar(null); };
+        input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); aceptar(); } };
+        document.addEventListener('keydown', alPulsarTecla);
+
+        modal.classList.add('visible');
+        input.focus();
+    });
+}
+
+// Cambia la fecha de un visionado. indice: su posición en visionadosDe (del más antiguo
+// al más reciente). Un visionado con fecha aproximada pasa a tener fecha propia.
+async function editarFechaVisionado(indice) {
+    if (!peliculaActual || !peliculaActual.id || guardandoVisionado) return;
+    const pelicula = peliculaActual;
+    const lista = visionadosDe(pelicula);
+    const visionado = lista[indice];
+    if (!visionado) return;
+
+    const nueva = await pedirFechaVisionado(visionado, pelicula.titulo || pelicula.title || '');
+    if (!nueva || (nueva === visionado.fecha && !visionado.aprox)) return;
+    // Mientras estaba abierta la ventana se ha cerrado la ficha o se ha abierto otra
+    if (peliculaActual !== pelicula) return;
+
+    guardandoVisionado = true;
+    try {
+        const nuevaLista = lista
+            .map((v, i) => i === indice ? { fecha: nueva, tipo: v.tipo } : v)
+            .sort((a, b) => a.fecha.localeCompare(b.fecha));
+        const data = { visionados: nuevaLista };
+
+        // fecha_vista (para ordenar las listas) sigue al visionado más reciente; si ese
+        // día no cambia se deja como estaba, con su hora
+        const ultima = nuevaLista[nuevaLista.length - 1].fecha;
+        if (fechaLocal(pelicula.fecha_vista || pelicula.updated || pelicula.created) !== ultima) {
+            const [año, mes, dia] = ultima.split('-').map(Number);
+            const momento = ultima === fechaLocal(new Date()) ? new Date() : new Date(año, mes - 1, dia, 12);
+            data.fecha_vista = momento.toISOString().replace('T', ' ');
+        }
+
+        await pb.collection(window.CONFIG.COLLECTION_NAME).update(pelicula.id, data);
+
+        peliculaActual = { ...pelicula, ...data };
+        aviso('Fecha del visionado cambiada', 'ok');
+        mostrarDetalle(peliculaActual, true);
+    } catch (error) {
+        console.error('Error al cambiar la fecha del visionado:', error);
+        aviso('No se pudo cambiar la fecha: ' + error.message, 'error');
     } finally {
         guardandoVisionado = false;
     }

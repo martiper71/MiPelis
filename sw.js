@@ -1,6 +1,6 @@
 // Todas las apps del dominio comparten las cachés: al activar solo se borran las que empiezan por CACHE_PREFIX
 const CACHE_PREFIX = 'mis-pelis-';
-const CACHE_NAME = 'mis-pelis-v13';
+const CACHE_NAME = 'mis-pelis-v14';
 const ASSETS = [
     './',
     './index.html',

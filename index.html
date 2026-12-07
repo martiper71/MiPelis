@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=11">
+    <link rel="stylesheet" href="style.css?v=12">
 </head>
 
 <body>
@@ -267,12 +267,27 @@
         </div>
     </div>
 
+    <!-- Cambiar la fecha de un visionado -->
+    <div id="fechaModal" class="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="fechaModalTitulo">
+        <div class="confirm-card">
+            <h3 id="fechaModalTitulo" class="fecha-modal-titulo">
+                <svg class="icon"><use href="#i-calendar"/></svg> Fecha del visionado
+            </h3>
+            <p id="fechaModalTexto" class="fecha-modal-texto"></p>
+            <input type="date" id="fechaModalInput" class="fecha-input" aria-labelledby="fechaModalTitulo">
+            <div class="confirm-actions">
+                <button id="fechaCancel" class="btn-secundario">Cancelar</button>
+                <button id="fechaOk" class="btn-entrar">Guardar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Avisos breves (sustituye a alert()) -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pocketbase/0.21.1/pocketbase.umd.js"></script>
     <script src="config.js"></script>
-    <script src="app.js?v=14"></script>
+    <script src="app.js?v=15"></script>
 
 </body>
 
