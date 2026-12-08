@@ -432,29 +432,24 @@ function limpiarBusqueda() {
 }
 
 let tendenciasCargadas = false;
+let populares = null; // resultados de TMDB de las populares de la semana
 async function cargarTendenciasTMDB(forzar = false) {
     const gridPopulares = document.getElementById('gridPopulares');
     if (!gridPopulares) return;
     if (tendenciasCargadas && !forzar && gridPopulares.children.length > 0) return;
 
     try {
-        if (!tendenciasCargadas) mostrarEsqueletos(gridPopulares, 12);
-        const res = await fetch(`https://api.themoviedb.org/3/trending/movie/week?api_key=${API_KEY}&language=es-ES`);
-        const data = await res.json();
-
-        let idsEnColeccion = new Set();
-        if (pb.authStore.isValid && pb.authStore.model) {
-            try {
-                const misPeliculas = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
-                    filter: `user = "${pb.authStore.model.id}"`,
-                    fields: 'tmdb_id'
-                });
-                idsEnColeccion = new Set(misPeliculas.map(p => String(p.tmdb_id)));
-            } catch (err) {}
+        // Las populares se piden una vez; al forzar (tras añadir una) solo se repintan las etiquetas
+        if (!populares) {
+            if (!tendenciasCargadas) mostrarEsqueletos(gridPopulares, 12);
+            const res = await fetch(`https://api.themoviedb.org/3/trending/movie/week?api_key=${API_KEY}&language=es-ES`);
+            const data = await res.json();
+            if (data.results && data.results.length > 0) populares = data.results;
         }
+        const idsEnColeccion = await idsColeccion();
 
-        if (data.results && data.results.length > 0) {
-            pintarRejilla(gridPopulares, data.results.slice(0, 18).map(pelicula => {
+        if (populares) {
+            pintarRejilla(gridPopulares, populares.slice(0, 18).map(pelicula => {
                 const yaEnLista = idsEnColeccion.has(String(pelicula.id));
                 return { clave: `${pelicula.id}:${yaEnLista ? 1 : 0}`, crear: () => crearTarjetaTMDB(pelicula, yaEnLista) };
             }));
@@ -481,8 +476,7 @@ function crearTarjetaTMDB(pelicula, yaEnLista) {
 }
 
 // Campos de la colección que se descargan para las pestañas y la ficha. No van 'directores'
-// ni 'reparto': solo hacen falta en Estadísticas y se cargan aparte al abrirlas (la colección
-// entera se vuelve a descargar cada vez que se cierra una ficha).
+// ni 'reparto': solo hacen falta en Estadísticas y se cargan aparte al abrirlas.
 // Si se añade un campo nuevo a la colección de PocketBase y la app lo usa, hay que añadirlo aquí.
 const CAMPOS_COLECCION = [
     'id', 'collectionId', 'collectionName', 'created', 'updated', 'user',
@@ -491,148 +485,197 @@ const CAMPOS_COLECCION = [
     'rated', 'comentarios'
 ].join(',');
 
+// La colección se descarga entera de PocketBase solo al entrar en la app y al volver a ella
+// pasado un rato (por si ha cambiado desde otro dispositivo). Cada cambio que se guarda
+// actualiza la copia en memoria (misPeliculas) con lo que devuelve PocketBase, y las
+// pestañas se vuelven a pintar sin descargar nada.
 let coleccionCargada = false;
-let huellaColeccion = null; // datos de la última carga pintada, para no repintar si no cambian
-async function cargarMisPeliculas() {
-    if (!pb.authStore.isValid) return;
+let huellaColeccion = null;     // datos de lo último pintado, para no repintar si no cambian
+let descargaColeccion = null;   // promesa de la descarga en curso
+let ultimaDescarga = 0;
+const REDESCARGA_AL_VOLVER = 60 * 1000;
 
+function gridsColeccion() {
+    return ['gridPendiente', 'gridCasa', 'gridCine'].map(id => document.getElementById(id)).filter(Boolean);
+}
+
+function cargarMisPeliculas() {
+    if (!pb.authStore.isValid || !pb.authStore.model) return Promise.resolve();
+    if (descargaColeccion) return descargaColeccion;
+    // La primera vez, tarjetas de carga; al volver a descargar se deja lo que hay hasta tener los datos
+    if (!coleccionCargada) gridsColeccion().forEach(g => mostrarEsqueletos(g, 6));
+
+    descargaColeccion = (async () => {
+        try {
+            misPeliculas = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
+                filter: `user = "${pb.authStore.model.id}"`,
+                sort: '-created',
+                fields: CAMPOS_COLECCION
+            });
+            coleccionCargada = true;
+            ultimaDescarga = Date.now();
+            pintarColeccion();
+        } catch (error) {
+            console.error('Error al cargar películas:', error);
+            if (!coleccionCargada) gridsColeccion().forEach(g => mensajeEnRejilla(g, 'No se pudo cargar tu colección.'));
+        } finally {
+            descargaColeccion = null;
+        }
+    })();
+    return descargaColeccion;
+}
+
+// Tras guardar en PocketBase: el registro que devuelve sustituye al de la copia en memoria
+// (o se añade, si es nuevo). Se pide con fields: CAMPOS_COLECCION para que sea igual que los descargados.
+function actualizarEnColeccion(record) {
+    const i = misPeliculas.findIndex(r => r.id === record.id);
+    misPeliculas = i >= 0
+        ? [...misPeliculas.slice(0, i), record, ...misPeliculas.slice(i + 1)]
+        : [record, ...misPeliculas];
+}
+
+function quitarDeColeccion(id) {
+    misPeliculas = misPeliculas.filter(r => r.id !== id);
+}
+
+// tmdb_id de las películas de tu colección, de la copia en memoria (si aún no ha llegado, se espera)
+async function idsColeccion() {
+    if (!coleccionCargada) await cargarMisPeliculas();
+    return new Set(misPeliculas.map(p => String(p.tmdb_id)));
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && coleccionCargada && Date.now() - ultimaDescarga > REDESCARGA_AL_VOLVER) {
+        cargarMisPeliculas();
+    }
+});
+
+// Pinta las pestañas (tarjetas, recuentos y frase de las estadísticas) a partir de misPeliculas
+function pintarColeccion() {
+    // Si la descarga ha fallado se deja el mensaje de error (no se pinta una colección vacía)
+    if (!coleccionCargada) return;
     const gridPendiente = document.getElementById('gridPendiente');
     const gridCasa = document.getElementById('gridCasa');
     const gridCine = document.getElementById('gridCine');
+    const grids = gridsColeccion();
+    const records = misPeliculas;
 
-    const grids = [gridPendiente, gridCasa, gridCine].filter(Boolean);
-    // La primera vez, tarjetas de carga; al refrescar se deja lo que hay hasta tener los datos
-    if (!coleccionCargada) grids.forEach(g => mostrarEsqueletos(g, 6));
+    // Orden descendente (más reciente primero):
+    // - Pendientes: por fecha de creación
+    // - Vistas (Casa / Cine): por fecha en que se marcaron como vistas
+    //   (fecha_vista; si no existe, se usa 'updated' como aproximación)
+    const fechaOrden = r => {
+        const estado = r.estado || 'Pendiente';
+        const f = estado === 'Pendiente' ? r.created : (r.fecha_vista || r.updated || r.created);
+        return new Date(String(f).replace(' ', 'T')).getTime() || 0;
+    };
+    records.sort((a, b) => fechaOrden(b) - fechaOrden(a));
 
-    try {
-        const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
-            filter: `user = "${pb.authStore.model.id}"`,
-            sort: '-created',
-            fields: CAMPOS_COLECCION
-        });
-        // Si nada ha cambiado desde la última vez (p. ej. al cerrar una ficha sin tocar nada),
-        // no se toca la pantalla
-        const huella = JSON.stringify(records);
-        if (huella === huellaColeccion) return;
-        huellaColeccion = huella;
-        coleccionCargada = true;
+    // Si nada ha cambiado desde la última vez (p. ej. al cerrar una ficha sin tocar nada),
+    // no se toca la pantalla
+    const huella = JSON.stringify(records);
+    if (huella === huellaColeccion) return;
+    huellaColeccion = huella;
 
-        // Orden descendente (más reciente primero):
-        // - Pendientes: por fecha de creación
-        // - Vistas (Casa / Cine): por fecha en que se marcaron como vistas
-        //   (fecha_vista; si no existe, se usa 'updated' como aproximación)
-        const fechaOrden = r => {
-            const estado = r.estado || 'Pendiente';
-            const f = estado === 'Pendiente' ? r.created : (r.fecha_vista || r.updated || r.created);
-            return new Date(String(f).replace(' ', 'T')).getTime() || 0;
-        };
-        records.sort((a, b) => fechaOrden(b) - fechaOrden(a));
-        misPeliculas = records;
+    const countPendiente = records.filter(r => estadoDe(r) === 'Pendiente').length;
+    const countCasa = records.filter(vistaEnCasa).length;
+    const countCine = records.filter(vistaEnCine).length;
 
-        const countPendiente = records.filter(r => estadoDe(r) === 'Pendiente').length;
-        const countCasa = records.filter(vistaEnCasa).length;
-        const countCine = records.filter(vistaEnCine).length;
+    // Actualizar badges numéricos en las pestañas
+    const bPendiente = document.getElementById('badgePendiente');
+    const bCasa = document.getElementById('badgeCasa');
+    const bCine = document.getElementById('badgeCine');
+    if (bPendiente) bPendiente.innerText = countPendiente;
+    if (bCasa) bCasa.innerText = countCasa;
+    if (bCine) bCine.innerText = countCine;
 
-        // Actualizar badges numéricos en las pestañas
-        const bPendiente = document.getElementById('badgePendiente');
-        const bCasa = document.getElementById('badgeCasa');
-        const bCine = document.getElementById('badgeCine');
-        if (bPendiente) bPendiente.innerText = countPendiente;
-        if (bCasa) bCasa.innerText = countCasa;
-        if (bCine) bCine.innerText = countCine;
+    // Mostrar / ocultar empty states
+    const ePendiente = document.getElementById('emptyPendiente');
+    const eCasa = document.getElementById('emptyCasa');
+    const eCine = document.getElementById('emptyCine');
+    if (ePendiente) ePendiente.classList.toggle('hidden', countPendiente > 0);
+    if (eCasa) eCasa.classList.toggle('hidden', countCasa > 0);
+    if (eCine) eCine.classList.toggle('hidden', countCine > 0);
 
-        // Mostrar / ocultar empty states
-        const ePendiente = document.getElementById('emptyPendiente');
-        const eCasa = document.getElementById('emptyCasa');
-        const eCine = document.getElementById('emptyCine');
-        if (ePendiente) ePendiente.classList.toggle('hidden', countPendiente > 0);
-        if (eCasa) eCasa.classList.toggle('hidden', countCasa > 0);
-        if (eCine) eCine.classList.toggle('hidden', countCine > 0);
+    if (records.length === 0) {
+        grids.forEach(g => g.replaceChildren());
+        document.getElementById('statsContainer').classList.add('hidden');
+        cambiarPestaña(pestañaActiva);
+        return;
+    }
 
-        if (records.length === 0) {
-            grids.forEach(g => g.replaceChildren());
-            document.getElementById('statsContainer').classList.add('hidden');
-            cambiarPestaña(pestañaActiva);
-            return;
+    let totalVistas = 0;
+    let totalMinutos = 0;
+    const mapaGeneros = {};
+    const listas = { pendiente: [], casa: [], cine: [] };
+
+    records.forEach(pelicula => {
+        const estado = estadoDe(pelicula);
+        const enCasa = vistaEnCasa(pelicula);
+        const enCine = vistaEnCine(pelicula);
+        if (enCasa || enCine) {
+            totalVistas++;
+            const duracion = pelicula.duracion_media || 120;
+            // Cada visionado suma su duración (una película vista dos veces cuenta doble)
+            totalMinutos += duracion * Math.max(1, vecesEnCasa(pelicula) + vecesEnCine(pelicula));
         }
 
-        let totalVistas = 0;
-        let totalMinutos = 0;
-        const mapaGeneros = {};
-        const listas = { pendiente: [], casa: [], cine: [] };
-
-        records.forEach(pelicula => {
-            const estado = estadoDe(pelicula);
-            const enCasa = vistaEnCasa(pelicula);
-            const enCine = vistaEnCine(pelicula);
-            if (enCasa || enCine) {
-                totalVistas++;
-                const duracion = pelicula.duracion_media || 120;
-                // Cada visionado suma su duración (una película vista dos veces cuenta doble)
-                totalMinutos += duracion * Math.max(1, vecesEnCasa(pelicula) + vecesEnCine(pelicula));
-            }
-
-            if (pelicula.generos) {
-                pelicula.generos.split(', ').forEach(g => {
-                    mapaGeneros[g] = (mapaGeneros[g] || 0) + 1;
-                });
-            }
-
-            const releaseDate = pelicula.fecha_estreno || pelicula.release_date || '';
-            const yearForCard = releaseDate ? releaseDate.split('-')[0] : 'Sin fecha';
-
-            // Cada pestaña lleva su propia tarjeta; la etiqueta solo sale si se ha visto más de una vez
-            const crearCard = chip => crearTarjeta({
-                poster: posterMiniatura(pelicula.poster_url),
-                titulo: pelicula.titulo,
-                año: yearForCard,
-                chip,
-                // Siempre la versión más reciente (la tarjeta puede venir de una carga anterior)
-                alPulsar: () => mostrarDetalle(misPeliculas.find(p => p.id === pelicula.id) || pelicula, true)
+        if (pelicula.generos) {
+            pelicula.generos.split(', ').forEach(g => {
+                mapaGeneros[g] = (mapaGeneros[g] || 0) + 1;
             });
-            const chipVeces = (tipo, veces) => veces > 1
-                ? { clase: `chip-abajo chip-${tipo}`, icono: tipo, texto: `×${veces}` }
-                : null;
+        }
 
-            // Misma clave = misma tarjeta (carátula, título, año y nº de visionados):
-            // al refrescar se reutiliza la que ya estaba
-            const clave = [pelicula.id, pelicula.titulo, pelicula.poster_url, yearForCard,
-                vecesEnCasa(pelicula), vecesEnCine(pelicula)].join('|');
-            if (estado === 'Pendiente') listas.pendiente.push({ clave, crear: () => crearCard(null) });
-            if (enCasa) listas.casa.push({ clave, crear: () => crearCard(chipVeces('casa', vecesEnCasa(pelicula))) });
-            if (enCine) listas.cine.push({ clave, crear: () => crearCard(chipVeces('cine', vecesEnCine(pelicula))) });
+        const releaseDate = pelicula.fecha_estreno || pelicula.release_date || '';
+        const yearForCard = releaseDate ? releaseDate.split('-')[0] : 'Sin fecha';
+
+        // Cada pestaña lleva su propia tarjeta; la etiqueta solo sale si se ha visto más de una vez
+        const crearCard = chip => crearTarjeta({
+            poster: posterMiniatura(pelicula.poster_url),
+            titulo: pelicula.titulo,
+            año: yearForCard,
+            chip,
+            // Siempre la versión más reciente (la tarjeta puede venir de una carga anterior)
+            alPulsar: () => mostrarDetalle(misPeliculas.find(p => p.id === pelicula.id) || pelicula, true)
         });
+        const chipVeces = (tipo, veces) => veces > 1
+            ? { clase: `chip-abajo chip-${tipo}`, icono: tipo, texto: `×${veces}` }
+            : null;
 
-        pintarRejilla(gridPendiente, listas.pendiente);
-        pintarRejilla(gridCasa, listas.casa);
-        pintarRejilla(gridCine, listas.cine);
+        // Misma clave = misma tarjeta (carátula, título, año y nº de visionados):
+        // al refrescar se reutiliza la que ya estaba
+        const clave = [pelicula.id, pelicula.titulo, pelicula.poster_url, yearForCard,
+            vecesEnCasa(pelicula), vecesEnCine(pelicula)].join('|');
+        if (estado === 'Pendiente') listas.pendiente.push({ clave, crear: () => crearCard(null) });
+        if (enCasa) listas.casa.push({ clave, crear: () => crearCard(chipVeces('casa', vecesEnCasa(pelicula))) });
+        if (enCine) listas.cine.push({ clave, crear: () => crearCard(chipVeces('cine', vecesEnCine(pelicula))) });
+    });
 
-        // Asegurar que la pestaña activa seleccionada se muestre
-        cambiarPestaña(pestañaActiva);
+    pintarRejilla(gridPendiente, listas.pendiente);
+    pintarRejilla(gridCasa, listas.casa);
+    pintarRejilla(gridCine, listas.cine);
 
-        // Los recuentos ya salen en las pestañas; el tiempo total y el género van en Estadísticas
-        const horasTotales = Math.floor(totalMinutos / 60);
-        const dias = Math.floor(horasTotales / 24);
-        const horasRestantes = horasTotales % 24;
-        const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
-        const tiempo = dias > 0
-            ? `${plural(dias, 'día', 'días')} y ${plural(horasRestantes, 'hora', 'horas')}`
-            : plural(horasTotales, 'hora', 'horas');
+    // Asegurar que la pestaña activa seleccionada se muestre
+    cambiarPestaña(pestañaActiva);
 
-        // Género Top
-        const generosSorted = Object.entries(mapaGeneros).sort((a, b) => b[1] - a[1]);
-        const topGenero = generosSorted.length > 0 ? generosSorted[0][0] : '-';
+    // Los recuentos ya salen en las pestañas; el tiempo total y el género van en Estadísticas
+    const horasTotales = Math.floor(totalMinutos / 60);
+    const dias = Math.floor(horasTotales / 24);
+    const horasRestantes = horasTotales % 24;
+    const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+    const tiempo = dias > 0
+        ? `${plural(dias, 'día', 'días')} y ${plural(horasRestantes, 'hora', 'horas')}`
+        : plural(horasTotales, 'hora', 'horas');
 
-        const frases = [];
-        if (totalMinutos > 0) frases.push(`Llevas <strong>${tiempo}</strong> viendo películas.`);
-        if (topGenero !== '-') frases.push(`Tu género favorito es <strong>${escaparHtml(topGenero)}</strong>.`);
-        document.getElementById('statsMessage').innerHTML = frases.join(' ') || '¡Empieza a añadir películas a tu colección!';
-        document.getElementById('statsContainer').classList.remove('hidden');
+    // Género Top
+    const generosSorted = Object.entries(mapaGeneros).sort((a, b) => b[1] - a[1]);
+    const topGenero = generosSorted.length > 0 ? generosSorted[0][0] : '-';
 
-    } catch (error) {
-        console.error('Error al cargar películas:', error);
-        if (!coleccionCargada) grids.forEach(g => mensajeEnRejilla(g, 'No se pudo cargar tu colección.'));
-    }
+    const frases = [];
+    if (totalMinutos > 0) frases.push(`Llevas <strong>${tiempo}</strong> viendo películas.`);
+    if (topGenero !== '-') frases.push(`Tu género favorito es <strong>${escaparHtml(topGenero)}</strong>.`);
+    document.getElementById('statsMessage').innerHTML = frases.join(' ') || '¡Empieza a añadir películas a tu colección!';
+    document.getElementById('statsContainer').classList.remove('hidden');
 }
 
 let verificandoNovedades = false;
@@ -655,11 +698,7 @@ async function buscarPeliculas() {
     mostrarEsqueletos(resultsDiv, 6);
 
     try {
-        const misPeliculas = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
-            filter: `user = "${pb.authStore.model.id}"`,
-            fields: 'tmdb_id'
-        });
-        const idsEnColeccion = new Set(misPeliculas.map(p => String(p.tmdb_id)));
+        const idsEnColeccion = await idsColeccion();
 
         let results = [];
 
@@ -728,21 +767,31 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
     const detailBody = document.getElementById('detailBody');
     const turno = ++detalleActual;
 
+    // Una película de TMDB (Explorar, filmografías): si está en tu colección se enseña su
+    // registro, buscándolo en la copia en memoria (o en PocketBase si aún no ha llegado)
     if (!pelicula.collectionId) {
-        try {
-            const tmdbId = pelicula.id || pelicula.tmdb_id;
-            const existe = await pb.collection(window.CONFIG.COLLECTION_NAME).getList(1, 1, {
-                filter: `user = "${pb.authStore.model.id}" && tmdb_id = "${tmdbId}"`
-            });
-
-            if (existe.totalItems > 0) {
-                pelicula = existe.items[0];
+        const tmdbId = String(pelicula.id || pelicula.tmdb_id);
+        if (coleccionCargada) {
+            const registro = misPeliculas.find(r => String(r.tmdb_id) === tmdbId);
+            if (registro) {
+                pelicula = registro;
                 esDeColeccion = true;
             }
-        } catch (e) {
-            console.error("Error al verificar pertenencia a la colección:", e);
+        } else {
+            try {
+                const existe = await pb.collection(window.CONFIG.COLLECTION_NAME).getList(1, 1, {
+                    filter: `user = "${pb.authStore.model.id}" && tmdb_id = "${tmdbId}"`,
+                    fields: CAMPOS_COLECCION
+                });
+                if (existe.totalItems > 0) {
+                    pelicula = existe.items[0];
+                    esDeColeccion = true;
+                }
+            } catch (e) {
+                console.error("Error al verificar pertenencia a la colección:", e);
+            }
+            if (turno !== detalleActual) return;
         }
-        if (turno !== detalleActual) return;
     }
 
     peliculaActual = JSON.parse(JSON.stringify(pelicula));
@@ -844,7 +893,7 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
                 `;
             } else {
                 // Historial de visionados, el más reciente primero (cada uno con su posición
-                // en visionadosDe para poder cambiarle la fecha)
+                // en visionadosDe para poder editarlo)
                 const visionados = visionadosDe(peliculaActual).map((v, i) => ({ ...v, indice: i })).reverse();
                 // Sin historial que mostrar, al menos se ve el estado
                 const listaVisionados = visionados.length === 0 ? `<span class="status-badge ${statusClass}">${escaparHtml(estadoActual)}</span>` : `
@@ -859,8 +908,8 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
                                         <span class="visionado-fecha">${fechaLarga(v.fecha)}</span>
                                         ${v.aprox ? '<span class="visionado-aprox">fecha aproximada</span>' : ''}
                                     </span>
-                                    <button class="btn-editar-fecha" onclick="editarFechaVisionado(${v.indice})"
-                                        title="Cambiar fecha" aria-label="Cambiar la fecha del visionado del ${fechaLarga(v.fecha)}">${icono('edit')}</button>
+                                    <button class="btn-editar-fecha" onclick="editarVisionado(${v.indice})"
+                                        title="Editar visionado" aria-label="Editar el visionado del ${fechaLarga(v.fecha)}">${icono('edit')}</button>
                                 </li>`;
                             }).join('')}
                         </ul>
@@ -956,10 +1005,11 @@ async function cambiarEstado(tipo) {
             visionados: [...visionadosDe(peliculaActual), { fecha: fechaLocal(new Date()), tipo }]
         };
 
-        await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, data);
+        const guardada = await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, data, { fields: CAMPOS_COLECCION });
 
         // Actualizar estado local
-        peliculaActual = { ...peliculaActual, ...data };
+        actualizarEnColeccion(guardada);
+        peliculaActual = { ...peliculaActual, ...guardada };
         mostrarAvisoGuardado(yaVista ? '+1 visionado' : 'Marcada como vista');
 
         setTimeout(mostrarFinishModal, 500);
@@ -973,24 +1023,32 @@ async function cambiarEstado(tipo) {
     }
 }
 
-// Ventana para elegir la fecha de un visionado. Devuelve una promesa con 'AAAA-MM-DD'
-// o null si se cancela.
-function pedirFechaVisionado(visionado, titulo) {
+// Ventana para editar un visionado: fecha, en casa o en el cine, o eliminarlo.
+// Devuelve una promesa con { accion: 'guardar', fecha: 'AAAA-MM-DD', tipo },
+// { accion: 'eliminar' } o null si se cancela.
+function pedirCambiosVisionado(visionado, titulo) {
     return new Promise(resolve => {
-        const modal = document.getElementById('fechaModal');
-        const input = document.getElementById('fechaModalInput');
-        const ok = document.getElementById('fechaOk');
-        const cancelar = document.getElementById('fechaCancel');
-        const donde = visionado.tipo === 'En casa' ? 'en casa' : 'en el cine';
-        document.getElementById('fechaModalTexto').textContent = `«${titulo}», vista ${donde}.`
+        const modal = document.getElementById('visionadoModal');
+        const input = document.getElementById('visionadoFecha');
+        const ok = document.getElementById('visionadoOk');
+        const cancelar = document.getElementById('visionadoCancel');
+        const eliminar = document.getElementById('visionadoEliminar');
+        const botonesTipo = [...modal.querySelectorAll('[data-tipo]')];
+        document.getElementById('visionadoModalTexto').textContent = `«${titulo}».`
             + (visionado.aprox ? ' La fecha que tenía guardada es aproximada.' : '');
         const hoy = fechaLocal(new Date());
         input.max = hoy;
         input.value = visionado.fecha <= hoy ? visionado.fecha : hoy;
 
+        let tipo = visionado.tipo;
+        const marcarTipo = () => botonesTipo.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tipo === tipo)));
+        botonesTipo.forEach(b => { b.onclick = () => { tipo = b.dataset.tipo; marcarTipo(); }; });
+        marcarTipo();
+
         const cerrar = valor => {
             modal.classList.remove('visible');
-            ok.onclick = cancelar.onclick = modal.onclick = input.onkeydown = null;
+            ok.onclick = cancelar.onclick = eliminar.onclick = modal.onclick = input.onkeydown = null;
+            botonesTipo.forEach(b => { b.onclick = null; });
             document.removeEventListener('keydown', alPulsarTecla);
             resolve(valor);
         };
@@ -998,11 +1056,12 @@ function pedirFechaVisionado(visionado, titulo) {
             const fecha = input.value;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return aviso('Elige una fecha.', 'error');
             if (fecha > hoy) return aviso('La fecha no puede ser posterior a hoy.', 'error');
-            cerrar(fecha);
+            cerrar({ accion: 'guardar', fecha, tipo });
         };
         const alPulsarTecla = e => { if (e.key === 'Escape') cerrar(null); };
         ok.onclick = aceptar;
         cancelar.onclick = () => cerrar(null);
+        eliminar.onclick = () => cerrar({ accion: 'eliminar' });
         modal.onclick = e => { if (e.target === modal) cerrar(null); };
         input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); aceptar(); } };
         document.addEventListener('keydown', alPulsarTecla);
@@ -1012,44 +1071,82 @@ function pedirFechaVisionado(visionado, titulo) {
     });
 }
 
-// Cambia la fecha de un visionado. indice: su posición en visionadosDe (del más antiguo
-// al más reciente). Un visionado con fecha aproximada pasa a tener fecha propia.
-async function editarFechaVisionado(indice) {
+// Lo que se guarda al cambiar el historial de visionados, para que todo cuadre con él:
+// las veces en casa y en el cine, el estado (sin visionados vuelve a Pendiente) y
+// fecha_vista, que sigue al visionado más reciente (sirve para ordenar las listas).
+// lista: el historial completo, del más antiguo al más reciente.
+function datosVisionados(pelicula, lista) {
+    const numCasa = lista.filter(v => v.tipo === 'En casa').length;
+    const numCine = lista.length - numCasa;
+    if (lista.length === 0) {
+        return { visionados: [], num_casa: 0, num_cine: 0, estado: 'Pendiente', fecha_vista: '' };
+    }
+    const data = {
+        visionados: lista,
+        num_casa: numCasa,
+        num_cine: numCine,
+        // Igual que al marcarla como vista: si se ha visto alguna vez en casa queda «En casa»
+        estado: numCasa > 0 ? 'En casa' : 'En el cine'
+    };
+    const ultima = lista[lista.length - 1].fecha;
+    const actual = pelicula.fecha_vista || pelicula.updated || pelicula.created;
+    if (fechaLocal(actual) !== ultima) {
+        const [año, mes, dia] = ultima.split('-').map(Number);
+        const momento = ultima === fechaLocal(new Date()) ? new Date() : new Date(año, mes - 1, dia, 12);
+        data.fecha_vista = momento.toISOString().replace('T', ' ');
+    } else if (!pelicula.fecha_vista) {
+        // Mismo día pero sin fecha_vista: se fija, porque al guardar cambia 'updated'
+        data.fecha_vista = actual;
+    }
+    return data;
+}
+
+// Edita un visionado: fecha, en casa o en el cine, o eliminarlo. indice: su posición en
+// visionadosDe (del más antiguo al más reciente). Un visionado con fecha aproximada que se
+// guarda pasa a tener fecha propia.
+async function editarVisionado(indice) {
     if (!peliculaActual || !peliculaActual.id || guardandoVisionado) return;
     const pelicula = peliculaActual;
     const lista = visionadosDe(pelicula);
     const visionado = lista[indice];
     if (!visionado) return;
+    const titulo = pelicula.titulo || pelicula.title || '';
 
-    const nueva = await pedirFechaVisionado(visionado, pelicula.titulo || pelicula.title || '');
-    if (!nueva || (nueva === visionado.fecha && !visionado.aprox)) return;
+    const cambio = await pedirCambiosVisionado(visionado, titulo);
     // Mientras estaba abierta la ventana se ha cerrado la ficha o se ha abierto otra
-    if (peliculaActual !== pelicula) return;
+    if (!cambio || peliculaActual !== pelicula) return;
+
+    let nuevaLista;
+    if (cambio.accion === 'eliminar') {
+        const donde = visionado.tipo === 'En casa' ? 'en casa' : 'en el cine';
+        const unico = lista.length === 1;
+        const seguro = await confirmar(`¿Eliminar el visionado del ${fechaLarga(visionado.fecha)} ${donde}?`
+            + (unico ? ` Es el único: «${titulo}» volverá a Pendientes.` : ''), { aceptar: 'Eliminar', peligro: true });
+        if (!seguro || peliculaActual !== pelicula) return;
+        nuevaLista = lista.filter((_, i) => i !== indice);
+    } else {
+        if (cambio.fecha === visionado.fecha && cambio.tipo === visionado.tipo && !visionado.aprox) return;
+        nuevaLista = lista
+            .map((v, i) => i === indice ? { fecha: cambio.fecha, tipo: cambio.tipo } : v)
+            .sort((a, b) => a.fecha.localeCompare(b.fecha));
+    }
 
     guardandoVisionado = true;
     try {
-        const nuevaLista = lista
-            .map((v, i) => i === indice ? { fecha: nueva, tipo: v.tipo } : v)
-            .sort((a, b) => a.fecha.localeCompare(b.fecha));
-        const data = { visionados: nuevaLista };
+        const data = datosVisionados(pelicula, nuevaLista);
+        const guardada = await pb.collection(window.CONFIG.COLLECTION_NAME).update(pelicula.id, data, { fields: CAMPOS_COLECCION });
 
-        // fecha_vista (para ordenar las listas) sigue al visionado más reciente; si ese
-        // día no cambia se deja como estaba, con su hora
-        const ultima = nuevaLista[nuevaLista.length - 1].fecha;
-        if (fechaLocal(pelicula.fecha_vista || pelicula.updated || pelicula.created) !== ultima) {
-            const [año, mes, dia] = ultima.split('-').map(Number);
-            const momento = ultima === fechaLocal(new Date()) ? new Date() : new Date(año, mes - 1, dia, 12);
-            data.fecha_vista = momento.toISOString().replace('T', ' ');
+        actualizarEnColeccion(guardada);
+        peliculaActual = { ...pelicula, ...guardada };
+        if (cambio.accion === 'eliminar') {
+            aviso(nuevaLista.length > 0 ? 'Visionado eliminado' : 'Visionado eliminado: vuelve a Pendientes', 'ok');
+        } else {
+            aviso('Visionado guardado', 'ok');
         }
-
-        await pb.collection(window.CONFIG.COLLECTION_NAME).update(pelicula.id, data);
-
-        peliculaActual = { ...pelicula, ...data };
-        aviso('Fecha del visionado cambiada', 'ok');
         mostrarDetalle(peliculaActual, true);
     } catch (error) {
-        console.error('Error al cambiar la fecha del visionado:', error);
-        aviso('No se pudo cambiar la fecha: ' + error.message, 'error');
+        console.error('Error al guardar el visionado:', error);
+        aviso('No se pudo guardar el visionado: ' + error.message, 'error');
     } finally {
         guardandoVisionado = false;
     }
@@ -1100,6 +1197,9 @@ async function seleccionarPelicula(pelicula) {
         };
 
         const creada = await pb.collection(window.CONFIG.COLLECTION_NAME).create(datosParaPB);
+        // A la copia en memoria, solo con los campos de la colección que se descargan
+        const campos = CAMPOS_COLECCION.split(',');
+        actualizarEnColeccion(Object.fromEntries(campos.filter(c => c in creada).map(c => [c, creada[c]])));
         // Si las estadísticas ya tienen los créditos cargados, que no la cuenten como incompleta
         if (creditosColeccion && Array.isArray(creada.directores) && Array.isArray(creada.reparto)) {
             creditosColeccion.set(creada.id, { directores: creada.directores, reparto: creada.reparto });
@@ -1122,7 +1222,8 @@ async function cerrarDetalle() {
     document.getElementById('detailView').style.display = 'none';
     document.body.style.overflow = estadisticasAbiertas ? 'hidden' : 'auto';
     peliculaActual = null;
-    await cargarMisPeliculas();
+    // Las pestañas, con los cambios ya guardados en la copia en memoria (sin descargar nada)
+    pintarColeccion();
     // Si se abrió desde las estadísticas, refrescarlas (puede haber un visionado nuevo)
     if (estadisticasAbiertas) {
         const vista = document.getElementById('statsView');
@@ -1250,22 +1351,11 @@ async function datosPersona(id) {
     return datos;
 }
 
-// tmdb_id → 'vista' | 'pendiente' de toda la colección (consulta ligera y siempre al día:
-// misPeliculas solo se refresca al cerrar la ficha)
-async function estadosColeccion() {
+// tmdb_id → 'vista' | 'pendiente' de toda la colección (de la copia en memoria, que está
+// al día con cada cambio que se guarda)
+function estadosColeccion() {
     const estados = new Map();
-    const anotar = r => estados.set(String(r.tmdb_id), estadoDe(r) === 'Pendiente' ? 'pendiente' : 'vista');
-    if (!pb.authStore.isValid || !pb.authStore.model) return estados;
-    try {
-        const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
-            filter: `user = "${pb.authStore.model.id}"`,
-            fields: 'tmdb_id,estado'
-        });
-        records.forEach(anotar);
-    } catch (e) {
-        console.error('Error al consultar la colección:', e);
-        misPeliculas.forEach(anotar);
-    }
+    misPeliculas.forEach(r => estados.set(String(r.tmdb_id), estadoDe(r) === 'Pendiente' ? 'pendiente' : 'vista'));
     return estados;
 }
 
@@ -1988,6 +2078,7 @@ async function borrarPelicula(id, titulo) {
     if (!seguro) return;
     try {
         await pb.collection(window.CONFIG.COLLECTION_NAME).delete(id);
+        quitarDeColeccion(id);
         aviso(`«${titulo}» eliminada`, 'ok');
         salirDeFicha();
     } catch (error) {
@@ -2017,12 +2108,12 @@ async function guardarFinalizacion() {
     if (!peliculaActual || !peliculaActual.id) return;
     const notas = document.getElementById('finishNotes').value;
     try {
-        await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, {
+        const guardada = await pb.collection(window.CONFIG.COLLECTION_NAME).update(peliculaActual.id, {
             rated: ratingSeleccionado,
             comentarios: notas
-        });
-        peliculaActual.rated = ratingSeleccionado;
-        peliculaActual.comentarios = notas;
+        }, { fields: CAMPOS_COLECCION });
+        actualizarEnColeccion(guardada);
+        peliculaActual = { ...peliculaActual, ...guardada };
         cerrarFinishModal();
         aviso('Valoración guardada', 'ok');
         mostrarDetalle(peliculaActual, true);
