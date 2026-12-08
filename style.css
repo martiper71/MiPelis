@@ -2073,6 +2073,197 @@ input:focus {
     margin-top: 16px;
 }
 
+/* Dirección y reparto más vistos */
+.creditos-stats {
+    margin: 28px 0 20px;
+}
+
+.creditos-cabecera {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-bottom: 12px;
+}
+
+.creditos-titulo {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+/* Selector de dos opciones (Siempre / En el año) */
+.segmentado {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    background: var(--border-soft);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+}
+
+.segmentado button {
+    padding: 6px 14px;
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 9px;
+    font-size: 0.85rem;
+}
+
+.segmentado button:hover {
+    color: var(--text-main);
+}
+
+.segmentado button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--text-main);
+    box-shadow: var(--shadow-sm);
+}
+
+.creditos-aviso {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-bottom: 16px;
+    padding: 14px 18px;
+    background: var(--surface);
+    border: 1px dashed #c7d2fe;
+    border-radius: 16px;
+    color: var(--text-body);
+    font-size: 0.92rem;
+    line-height: 1.5;
+}
+
+.creditos-aviso p {
+    flex: 1 1 240px;
+    margin: 0;
+}
+
+.creditos-aviso .btn-ghost {
+    margin-top: 0;
+}
+
+.progreso {
+    flex: 1 1 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--border-soft);
+    overflow: hidden;
+}
+
+.progreso span {
+    display: block;
+    height: 100%;
+    background: var(--primary);
+    border-radius: 3px;
+    transition: width 0.3s ease;
+}
+
+.ranking-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 20px;
+}
+
+.ranking-grid .chart-card {
+    margin-bottom: 0;
+}
+
+.ranking {
+    list-style: none;
+    margin: 12px -8px 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.ranking-item {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 20px 40px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    background: transparent;
+    color: var(--text-main);
+    border-radius: 12px;
+    font-weight: 500;
+    text-align: left;
+}
+
+.ranking-item:hover {
+    background: var(--border-soft);
+}
+
+.ranking-pos {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-faint);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.ranking-item .avatar {
+    width: 40px;
+    height: 40px;
+    font-size: 0.75rem;
+}
+
+.ranking-info {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ranking-nombre {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+
+.ranking-barra {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-soft);
+    overflow: hidden;
+}
+
+.ranking-item:hover .ranking-barra {
+    background: var(--border);
+}
+
+.ranking-barra span {
+    display: block;
+    height: 100%;
+    background: var(--primary);
+    border-radius: 2px;
+}
+
+.ranking-cuenta {
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ranking-cuenta small {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.ranking-vacio {
+    margin: 12px 0 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+
 .mes-bloque {
     margin-top: 28px;
     scroll-margin-top: 90px;
@@ -2266,6 +2457,7 @@ input:focus {
 
 .person-seccion {
     margin-top: 32px;
+    scroll-margin-top: 84px; /* bajo la cabecera fija */
 }
 
 .person-seccion .results-grid {

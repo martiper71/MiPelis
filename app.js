@@ -95,6 +95,27 @@ function unicosPorId(lista) {
     return lista.filter(x => x && !vistos.has(x.id) && vistos.add(x.id));
 }
 
+// Créditos de TMDB (cast / crew) → directores y reparto principal, en el orden de los créditos
+function directoresDe(creditos) {
+    return unicosPorId((creditos?.crew || []).filter(c => c.job === 'Director'));
+}
+function repartoDe(creditos, max) {
+    return unicosPorId((creditos?.cast || []).slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999)))
+        .slice(0, max);
+}
+
+// Lo que se guarda en PocketBase (campos JSON 'directores' y 'reparto') para las estadísticas:
+// [{ id, nombre, foto }]. Del reparto, los 8 primeros y sin apariciones como sí mismo.
+const MAX_REPARTO_GUARDADO = 8;
+function creditosParaGuardar(creditos) {
+    const persona = p => ({ id: p.id, nombre: p.name || '', foto: p.profile_path || '' });
+    const conPapel = { cast: (creditos?.cast || []).filter(c => !COMO_SI_MISMO.test(c.character || '')) };
+    return {
+        directores: directoresDe(creditos).map(persona),
+        reparto: repartoDe(conPapel, MAX_REPARTO_GUARDADO).map(persona)
+    };
+}
+
 // Tarjeta de película: carátula, título y año, con un chip opcional sobre la carátula
 // chip: { clase, icono, texto }
 function crearTarjeta({ poster, titulo, año, chip, alPulsar }) {
@@ -459,6 +480,17 @@ function crearTarjetaTMDB(pelicula, yaEnLista) {
     });
 }
 
+// Campos de la colección que se descargan para las pestañas y la ficha. No van 'directores'
+// ni 'reparto': solo hacen falta en Estadísticas y se cargan aparte al abrirlas (la colección
+// entera se vuelve a descargar cada vez que se cierra una ficha).
+// Si se añade un campo nuevo a la colección de PocketBase y la app lo usa, hay que añadirlo aquí.
+const CAMPOS_COLECCION = [
+    'id', 'collectionId', 'collectionName', 'created', 'updated', 'user',
+    'titulo', 'tmdb_id', 'sinopsis', 'poster_url', 'fecha_estreno', 'release_date', 'puntuacion_tmdb',
+    'generos', 'duracion_media', 'estado', 'num_casa', 'num_cine', 'visionados', 'fecha_vista',
+    'rated', 'comentarios'
+].join(',');
+
 let coleccionCargada = false;
 let huellaColeccion = null; // datos de la última carga pintada, para no repintar si no cambian
 async function cargarMisPeliculas() {
@@ -476,6 +508,7 @@ async function cargarMisPeliculas() {
         const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
             filter: `user = "${pb.authStore.model.id}"`,
             sort: '-created',
+            fields: CAMPOS_COLECCION
         });
         // Si nada ha cambiado desde la última vez (p. ej. al cerrar una ficha sin tocar nada),
         // no se toca la pantalla
@@ -771,10 +804,8 @@ async function mostrarDetalle(pelicula, esDeColeccion) {
         const yearReal = fechaReal ? fechaReal.split('-')[0] : 'Sin fecha';
         const generos = Array.isArray(fullData.genres) ? fullData.genres.map(g => g.name) : generosGuardados;
 
-        const creditos = fullData.credits || {};
-        const directores = unicosPorId((creditos.crew || []).filter(c => c.job === 'Director'));
-        const reparto = unicosPorId((creditos.cast || []).slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999)))
-            .slice(0, MAX_REPARTO);
+        const directores = directoresDe(fullData.credits);
+        const reparto = repartoDe(fullData.credits, MAX_REPARTO);
         // Para enseñar el nombre y la foto al instante al abrir a una de estas personas
         [...directores, ...reparto].forEach(p => personasConocidas.set(p.id, { name: p.name, profile_path: p.profile_path }));
 
@@ -1044,7 +1075,8 @@ async function seleccionarPelicula(pelicula) {
             return;
         }
 
-        const tmdbRes = await fetch(`https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${API_KEY}&language=es-ES`);
+        // Con los créditos, que se guardan para las estadísticas de dirección y reparto
+        const tmdbRes = await fetch(`https://api.themoviedb.org/3/movie/${tmdbId}?api_key=${API_KEY}&language=es-ES&append_to_response=credits`);
         const fullData = await tmdbRes.json();
 
         const generos = fullData.genres ? fullData.genres.map(g => g.name).join(', ') : '';
@@ -1062,10 +1094,16 @@ async function seleccionarPelicula(pelicula) {
             duracion_media: duracion,
             num_casa: 0,
             num_cine: 0,
-            user: userModel.id
+            user: userModel.id,
+            // Si TMDB no trae los créditos se dejan sin rellenar (el botón de Estadísticas los completa)
+            ...(fullData.credits ? creditosParaGuardar(fullData.credits) : {})
         };
 
-        await pb.collection(window.CONFIG.COLLECTION_NAME).create(datosParaPB);
+        const creada = await pb.collection(window.CONFIG.COLLECTION_NAME).create(datosParaPB);
+        // Si las estadísticas ya tienen los créditos cargados, que no la cuenten como incompleta
+        if (creditosColeccion && Array.isArray(creada.directores) && Array.isArray(creada.reparto)) {
+            creditosColeccion.set(creada.id, { directores: creada.directores, reparto: creada.reparto });
+        }
         aviso(`«${titulo}» añadida a Pendientes`, 'ok');
         await salirDeFicha();
         cargarTendenciasTMDB(true);
@@ -1140,16 +1178,19 @@ function vaciarFicha(tmdbId) {
     document.getElementById('detailView').scrollTop = 0;
 }
 
-// Desde la ficha (botón de dirección o del reparto)
-function abrirPersona(id, rol) {
-    if (!peliculaActual) return;
-    historialFicha.push({
-        tipo: 'pelicula',
-        pelicula: refPelicula(peliculaActual),
-        scroll: document.getElementById('detailView').scrollTop
-    });
+// Desde la ficha (botón de dirección o del reparto) o desde las estadísticas, donde no hay
+// ficha debajo: al volver atrás desde la persona se cierra y se ven las estadísticas.
+// filtro (desde «más vistos»): { peliculas, año } = solo esas películas vistas, no toda su filmografía
+function abrirPersona(id, rol, filtro = null) {
+    if (peliculaActual) {
+        historialFicha.push({
+            tipo: 'pelicula',
+            pelicula: refPelicula(peliculaActual),
+            scroll: document.getElementById('detailView').scrollTop
+        });
+    }
     actualizarBotonVolver();
-    mostrarPersona(Number(id), rol);
+    mostrarPersona(Number(id), rol, { filtro });
 }
 
 // Desde la filmografía de una persona
@@ -1159,6 +1200,7 @@ function abrirPeliculaDesdePersona(pelicula) {
         tipo: 'persona',
         id: personaMostrada.id,
         rol: personaMostrada.rol,
+        filtro: personaMostrada.filtro,
         expandidas: [...personaMostrada.expandidas],
         scroll: document.getElementById('personView').scrollTop
     });
@@ -1244,12 +1286,13 @@ function edad(nacimiento, hasta) {
     return fin[0] - a1 - ((fin[1] < m1 || (fin[1] === m1 && fin[2] < d1)) ? 1 : 0);
 }
 
-// opciones: { scroll, expandidas } para volver a una persona tal como se dejó
-async function mostrarPersona(id, rol, { scroll = 0, expandidas = [] } = {}) {
+// opciones: { scroll, expandidas, filtro } para volver a una persona tal como se dejó
+// (filtro: ver abrirPersona)
+async function mostrarPersona(id, rol, { scroll = 0, expandidas = [], filtro = null } = {}) {
     const vista = document.getElementById('personView');
     const cuerpo = document.getElementById('personBody');
     const turno = ++turnoPersona;
-    personaMostrada = { id, rol, expandidas: new Set(expandidas) };
+    personaMostrada = { id, rol, filtro, expandidas: new Set(expandidas) };
 
     const conocida = cachePersonas.get(id) || personasConocidas.get(id);
     document.getElementById('personViewTitle').textContent = conocida?.name || '';
@@ -1271,7 +1314,7 @@ async function mostrarPersona(id, rol, { scroll = 0, expandidas = [] } = {}) {
         if (turno !== turnoPersona) return;
         // Solo se repinta si ha cambiado algo de su filmografía en tu colección (p. ej. al
         // añadir una de sus películas), para que las carátulas no parpadeen
-        const firma = firmaPersona(persona, estados);
+        const firma = firmaPersona(persona, estados, filtro);
         if (!yaPintada || cuerpo.dataset.firma !== firma) {
             pintarPersona(persona, estados);
             cuerpo.dataset.firma = firma;
@@ -1286,12 +1329,15 @@ async function mostrarPersona(id, rol, { scroll = 0, expandidas = [] } = {}) {
     }
 }
 
-// Lo que hay de su filmografía en tu colección, para saber si hay que repintar
-function firmaPersona(persona, estados) {
+// Lo que se enseña (todo o solo las vistas) y lo que hay de su filmografía en tu colección,
+// para saber si hay que repintar
+function firmaPersona(persona, estados, filtro) {
     const creditos = persona.movie_credits || {};
-    return [...(creditos.cast || []), ...(creditos.crew || [])]
+    const peliculas = [...(creditos.cast || []), ...(creditos.crew || []), ...(filtro?.peliculas || [])];
+    const modo = filtro ? `vistas:${filtro.año || ''}:${filtro.peliculas.map(m => m.id).join('.')}` : 'todas';
+    return modo + '|' + [...new Set(peliculas
         .map(m => estados.has(String(m.id)) ? `${m.id}:${estados.get(String(m.id))}` : '')
-        .filter(Boolean).sort().join(',');
+        .filter(Boolean))].sort().join(',');
 }
 
 function pintarPersona(persona, estados) {
@@ -1339,29 +1385,47 @@ function pintarPersona(persona, estados) {
         }
     }
 
-    // Filmografía: primero la sección del papel por el que se ha abierto
-    const creditos = persona.movie_credits || {};
-    const secciones = [
-        { clave: 'direccion', titulo: 'Dirección', lista: (creditos.crew || []).filter(c => c.job === 'Director') },
-        { clave: 'reparto', titulo: 'Interpretación', lista: (creditos.cast || []).filter(c => !COMO_SI_MISMO.test(c.character || '')) }
-    ]
-        .map(s => ({ ...s, lista: ordenarFilmografia(unicosPorId(s.lista.filter(m => !m.adult))) }))
-        .filter(s => s.lista.length > 0);
-    const primera = personaMostrada?.rol || (persona.known_for_department === 'Directing' ? 'direccion' : 'reparto');
-    secciones.sort((a, b) => (b.clave === primera) - (a.clave === primera));
+    const filtro = personaMostrada?.filtro;
+    let secciones;
+    if (filtro) {
+        // Desde «más vistos» de las estadísticas: solo las películas que cuentan en el ranking
+        // (si alguna ya no está vista, p. ej. porque se ha eliminado, deja de salir)
+        const lista = ordenarFilmografia(filtro.peliculas.filter(m => estados.get(String(m.id)) === 'vista'));
+        const n = lista.length;
+        secciones = [{
+            clave: 'vistas',
+            titulo: personaMostrada.rol === 'direccion' ? 'Dirección' : 'Interpretación',
+            lista,
+            cuenta: `${n} ${n === 1 ? 'película vista' : 'películas vistas'}` + (filtro.año ? ` en ${filtro.año}` : ''),
+            sinEtiquetas: true // todas son vistas: la etiqueta no dice nada
+        }].filter(s => s.lista.length > 0);
+    } else {
+        // Filmografía: primero la sección del papel por el que se ha abierto
+        const creditos = persona.movie_credits || {};
+        secciones = [
+            { clave: 'direccion', titulo: 'Dirección', lista: (creditos.crew || []).filter(c => c.job === 'Director') },
+            { clave: 'reparto', titulo: 'Interpretación', lista: (creditos.cast || []).filter(c => !COMO_SI_MISMO.test(c.character || '')) }
+        ]
+            .map(s => {
+                const lista = ordenarFilmografia(unicosPorId(s.lista.filter(m => !m.adult)));
+                const vistas = lista.filter(m => estados.get(String(m.id)) === 'vista').length;
+                const n = lista.length;
+                return { ...s, lista, cuenta: `${n} ${n === 1 ? 'película' : 'películas'}` + (vistas ? ` · has visto ${vistas}` : '') };
+            })
+            .filter(s => s.lista.length > 0);
+        const primera = personaMostrada?.rol || (persona.known_for_department === 'Directing' ? 'direccion' : 'reparto');
+        secciones.sort((a, b) => (b.clave === primera) - (a.clave === primera));
+    }
 
     if (secciones.length === 0) {
-        cuerpo.appendChild(crearEl('p', 'grid-message', 'No hay películas suyas en TMDB.'));
-        return;
+        cuerpo.appendChild(crearEl('p', 'grid-message', filtro ? 'Ya no hay películas vistas suyas.' : 'No hay películas suyas en TMDB.'));
     }
 
     secciones.forEach(s => {
         const seccion = crearEl('section', 'person-seccion');
         const cabecera = crearEl('h3', 'mes-titulo', s.titulo);
-        const vistas = s.lista.filter(m => estados.get(String(m.id)) === 'vista').length;
         const n = s.lista.length;
-        cabecera.appendChild(crearEl('span', 'mes-cuenta',
-            `${n} ${n === 1 ? 'película' : 'películas'}` + (vistas ? ` · has visto ${vistas}` : '')));
+        cabecera.appendChild(crearEl('span', 'mes-cuenta', s.cuenta));
         const grid = crearEl('div', 'results-grid');
         const verTodas = crearEl('button', 'btn-ghost btn-ver-todas', `Ver las ${n} películas`);
         verTodas.type = 'button';
@@ -1371,7 +1435,10 @@ function pintarPersona(persona, estados) {
         const pintar = () => {
             const todas = !!personaMostrada?.expandidas.has(s.clave);
             const visibles = todas ? s.lista : s.lista.slice(0, MAX_FILMOGRAFIA);
-            pintarRejilla(grid, visibles.map(m => ({ clave: String(m.id), crear: () => tarjetaFilmografia(m, estados.get(String(m.id))) })));
+            pintarRejilla(grid, visibles.map(m => ({
+                clave: String(m.id),
+                crear: () => tarjetaFilmografia(m, s.sinEtiquetas ? null : estados.get(String(m.id)))
+            })));
             verTodas.classList.toggle('hidden', todas || n <= MAX_FILMOGRAFIA);
         };
         verTodas.addEventListener('click', () => {
@@ -1380,16 +1447,32 @@ function pintarPersona(persona, estados) {
         });
         pintar();
     });
+
+    // Con solo las vistas, se puede pasar a toda su filmografía
+    if (filtro) {
+        const todo = crearEl('button', 'btn-ghost btn-ver-todas', 'Ver toda su filmografía');
+        todo.type = 'button';
+        todo.addEventListener('click', () => {
+            if (!personaMostrada) return;
+            personaMostrada.filtro = null;
+            personaMostrada.expandidas.clear();
+            pintarPersona(persona, estados);
+            cuerpo.dataset.firma = firmaPersona(persona, estados, null);
+            cuerpo.querySelector('.person-seccion')?.scrollIntoView({ block: 'start' });
+        });
+        cuerpo.appendChild(todo);
+    }
 }
 
-// Tarjeta de la filmografía, con lo que es en tu colección
+// Tarjeta de la filmografía, con lo que es en tu colección. Vale para películas de TMDB
+// (poster_path) y para las de tu colección (poster_url)
 function tarjetaFilmografia(pelicula, estado) {
     const chips = {
         vista: { clase: 'chip-arriba chip-vista', icono: 'check', texto: 'Vista' },
         pendiente: { clase: 'chip-arriba chip-pendiente', icono: 'pendiente', texto: 'Pendiente' }
     };
     return crearTarjeta({
-        poster: pelicula.poster_path ? `https://image.tmdb.org/t/p/w342${pelicula.poster_path}` : '',
+        poster: pelicula.poster_path ? `https://image.tmdb.org/t/p/w342${pelicula.poster_path}` : posterMiniatura(pelicula.poster_url),
         titulo: pelicula.title || pelicula.name,
         año: pelicula.release_date ? pelicula.release_date.split('-')[0] : 'Sin fecha',
         chip: chips[estado] || null,
@@ -1431,6 +1514,264 @@ function abrirEstadisticas() {
     vista.scrollTop = 0;
     document.body.style.overflow = 'hidden';
     renderEstadisticas();
+    cargarCreditosColeccion();
+}
+
+// --- ESTADÍSTICAS DE DIRECCIÓN Y REPARTO ---
+//
+// Los créditos de cada película se guardan en PocketBase (campos JSON 'directores' y
+// 'reparto', ver creditosParaGuardar) y solo se descargan al abrir las estadísticas.
+let creditosColeccion = null;   // id del registro → { directores, reparto } (solo las que los tienen)
+let estadoCreditos = 'cargando'; // 'cargando' | 'ok' | 'sin-campos' | 'error'
+let progresoCreditos = null;    // { hechas, total, fallos } mientras se completan las que faltan
+let alcanceCreditos = 'siempre'; // 'siempre' | 'año' (el año seleccionado arriba)
+let turnoCreditos = 0;
+const MAX_RANKING = 10;
+
+async function cargarCreditosColeccion() {
+    if (!pb.authStore.isValid || !pb.authStore.model) return;
+    const turno = ++turnoCreditos;
+    // Mientras se completan, el mapa ya está y se va llenando: no se vuelve a pedir
+    if (progresoCreditos) return pintarCreditosEstadisticas();
+    if (!creditosColeccion) {
+        estadoCreditos = 'cargando';
+        pintarCreditosEstadisticas();
+    }
+    try {
+        const records = await pb.collection(window.CONFIG.COLLECTION_NAME).getFullList({
+            filter: `user = "${pb.authStore.model.id}"`,
+            fields: 'id,directores,reparto'
+        });
+        if (turno !== turnoCreditos) return;
+        const mapa = new Map();
+        // Si los campos no existen en la colección, PocketBase no los devuelve (ni siquiera vacíos)
+        const hayCampos = records.length === 0 || records.some(r => 'directores' in r);
+        records.forEach(r => {
+            if (Array.isArray(r.directores) && Array.isArray(r.reparto)) {
+                mapa.set(r.id, { directores: r.directores, reparto: r.reparto });
+            }
+        });
+        creditosColeccion = mapa;
+        estadoCreditos = hayCampos ? 'ok' : 'sin-campos';
+    } catch (error) {
+        console.error('Error al cargar la dirección y el reparto:', error);
+        if (turno !== turnoCreditos) return;
+        if (!creditosColeccion) estadoCreditos = 'error';
+    }
+    pintarCreditosEstadisticas();
+}
+
+// Personas más repetidas en las películas vistas (siempre o en el año seleccionado), por nº
+// de películas y, a igualdad, por nº de visionados. Solo las que salen en más de una.
+function rankingCreditos(clave) {
+    const cuenta = new Map();
+    misPeliculas.forEach(pelicula => {
+        const creditos = creditosColeccion?.get(pelicula.id);
+        if (!creditos) return;
+        const visionados = visionadosDe(pelicula).filter(v => alcanceCreditos === 'siempre' || v.fecha.startsWith(`${añoEstadisticas}-`));
+        if (visionados.length === 0) return;
+        unicosPorId(creditos[clave] || []).forEach(p => {
+            const e = cuenta.get(p.id) || { persona: p, peliculas: 0, visionados: 0, vistas: [] };
+            e.peliculas++;
+            e.visionados += visionados.length;
+            e.vistas.push(pelicula);
+            cuenta.set(p.id, e);
+        });
+    });
+    return [...cuenta.values()]
+        .filter(e => e.peliculas > 1)
+        .sort((a, b) => b.peliculas - a.peliculas || b.visionados - a.visionados
+            || String(a.persona.nombre).localeCompare(String(b.persona.nombre), 'es'))
+        .slice(0, MAX_RANKING);
+}
+
+function crearRanking(titulo, clave, rol) {
+    const tarjeta = crearTarjetaGrafico(titulo, alcanceCreditos === 'siempre'
+        ? 'Por número de películas vistas'
+        : `Por número de películas vistas en ${añoEstadisticas}`);
+    const filas = rankingCreditos(clave);
+    if (filas.length === 0) {
+        tarjeta.appendChild(crearEl('p', 'ranking-vacio', 'Todavía no hay nadie con más de una película vista.'));
+        return tarjeta;
+    }
+    const max = filas[0].peliculas;
+    const lista = crearEl('ol', 'ranking');
+    filas.forEach((e, i) => {
+        const p = e.persona;
+        personasConocidas.set(p.id, { name: p.nombre, profile_path: p.foto || null });
+        const item = crearEl('li');
+        const boton = crearEl('button', 'ranking-item');
+        boton.type = 'button';
+        boton.setAttribute('aria-label', `${p.nombre}: ${e.peliculas} películas`);
+        boton.appendChild(crearEl('span', 'ranking-pos', String(i + 1)));
+        boton.insertAdjacentHTML('beforeend', avatarPersona({ name: p.nombre, profile_path: p.foto || null }));
+        const info = crearEl('span', 'ranking-info');
+        info.appendChild(crearEl('span', 'ranking-nombre', p.nombre));
+        const barra = crearEl('span', 'ranking-barra');
+        const relleno = crearEl('span');
+        relleno.style.width = `${Math.round(e.peliculas / max * 100)}%`;
+        barra.appendChild(relleno);
+        info.appendChild(barra);
+        boton.appendChild(info);
+        const numero = crearEl('span', 'ranking-cuenta', String(e.peliculas));
+        numero.appendChild(crearEl('small', '', ' películas'));
+        boton.appendChild(numero);
+        // Su pantalla, solo con las películas que cuentan aquí
+        boton.addEventListener('click', () => abrirPersona(p.id, rol, {
+            peliculas: e.vistas.map(refPelicula),
+            año: alcanceCreditos === 'año' ? añoEstadisticas : null
+        }));
+        item.appendChild(boton);
+        lista.appendChild(item);
+    });
+    tarjeta.appendChild(lista);
+    return tarjeta;
+}
+
+// Pinta (o repinta) la sección de dirección y reparto de las estadísticas, si está a la vista
+function pintarCreditosEstadisticas() {
+    const seccion = document.getElementById('statsCreditos');
+    if (!seccion) return;
+    seccion.replaceChildren();
+
+    const cabecera = crearEl('div', 'creditos-cabecera');
+    cabecera.appendChild(crearEl('h3', 'creditos-titulo', 'Dirección y reparto'));
+    const selector = crearEl('div', 'segmentado');
+    selector.setAttribute('role', 'group');
+    selector.setAttribute('aria-label', 'Periodo');
+    [['siempre', 'Siempre'], ['año', `En ${añoEstadisticas}`]].forEach(([valor, texto]) => {
+        const b = crearEl('button', '', texto);
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(alcanceCreditos === valor));
+        b.addEventListener('click', () => {
+            alcanceCreditos = valor;
+            pintarCreditosEstadisticas();
+        });
+        selector.appendChild(b);
+    });
+    cabecera.appendChild(selector);
+    seccion.appendChild(cabecera);
+
+    if (estadoCreditos === 'sin-campos') {
+        const aviso = crearEl('div', 'creditos-aviso');
+        aviso.appendChild(crearEl('p', '', 'Para ver estas estadísticas hay que crear dos campos de tipo JSON en la colección de PocketBase: «directores» y «reparto».'));
+        seccion.appendChild(aviso);
+        return;
+    }
+    if (!creditosColeccion) {
+        seccion.appendChild(crearEl('p', 'ranking-vacio', estadoCreditos === 'error'
+            ? 'No se pudieron cargar la dirección y el reparto.'
+            : 'Cargando dirección y reparto…'));
+        return;
+    }
+
+    // Películas de la colección sin los créditos guardados (las añadidas antes de esto)
+    const faltan = misPeliculas.filter(r => !creditosColeccion.has(r.id)).length;
+    if (progresoCreditos) {
+        const { hechas, total } = progresoCreditos;
+        const aviso = crearEl('div', 'creditos-aviso');
+        aviso.appendChild(crearEl('p', '', `Completando la dirección y el reparto… ${hechas} de ${total}`));
+        const barra = crearEl('div', 'progreso');
+        barra.setAttribute('role', 'progressbar');
+        barra.setAttribute('aria-valuemin', '0');
+        barra.setAttribute('aria-valuemax', String(total));
+        barra.setAttribute('aria-valuenow', String(hechas));
+        const relleno = crearEl('span');
+        relleno.style.width = `${Math.round(hechas / Math.max(1, total) * 100)}%`;
+        barra.appendChild(relleno);
+        aviso.appendChild(barra);
+        seccion.appendChild(aviso);
+    } else if (faltan > 0) {
+        const aviso = crearEl('div', 'creditos-aviso');
+        aviso.appendChild(crearEl('p', '', faltan === 1
+            ? 'Falta la dirección y el reparto de 1 película de tu colección.'
+            : `Faltan la dirección y el reparto de ${faltan} películas de tu colección.`));
+        const boton = crearEl('button', 'btn-ghost', 'Completar ahora');
+        boton.type = 'button';
+        boton.addEventListener('click', completarCreditos);
+        aviso.appendChild(boton);
+        seccion.appendChild(aviso);
+    }
+
+    const rejilla = crearEl('div', 'ranking-grid');
+    rejilla.appendChild(crearRanking('Directores más vistos', 'directores', 'direccion'));
+    rejilla.appendChild(crearRanking('Intérpretes más vistos', 'reparto', 'reparto'));
+    seccion.appendChild(rejilla);
+}
+
+// Créditos de una película para guardar; las que ya no están en TMDB quedan vacías
+async function creditosTMDB(tmdbId) {
+    for (let intento = 0; intento < 3; intento++) {
+        const res = await fetch(`https://api.themoviedb.org/3/movie/${tmdbId}/credits?api_key=${API_KEY}`);
+        if (res.status === 429) { // demasiadas peticiones seguidas: esperar y reintentar
+            await new Promise(r => setTimeout(r, 2000));
+            continue;
+        }
+        if (res.status === 404) return { directores: [], reparto: [] };
+        if (!res.ok) throw new Error(`TMDB ${res.status}`);
+        return creditosParaGuardar(await res.json());
+    }
+    throw new Error('TMDB 429');
+}
+
+// Rellena la dirección y el reparto de las películas que no los tienen (una vez; las nuevas
+// ya se guardan con ellos). Sigue aunque se cierren las estadísticas.
+const HILOS_COMPLETAR = 4;
+async function completarCreditos() {
+    if (progresoCreditos || !creditosColeccion) return;
+    const cola = misPeliculas.filter(r => !creditosColeccion.has(r.id));
+    if (cola.length === 0) return;
+
+    progresoCreditos = { hechas: 0, total: cola.length, fallos: 0 };
+    pintarCreditosEstadisticas();
+    let sinCampos = false;
+    // Repintar el progreso como mucho cada 400 ms (las películas terminan casi a la vez)
+    let repintado = null;
+    const repintar = () => {
+        repintado ??= setTimeout(() => {
+            repintado = null;
+            if (progresoCreditos) pintarCreditosEstadisticas();
+        }, 400);
+    };
+
+    const trabajar = async () => {
+        while (cola.length > 0 && !sinCampos) {
+            const pelicula = cola.shift();
+            try {
+                const datos = await creditosTMDB(pelicula.tmdb_id);
+                // Cualquier cambio actualiza 'updated', que es la fecha de visionado de las películas
+                // vistas antes de existir fecha_vista: se fija en fecha_vista para que no se muevan
+                if (estadoDe(pelicula) !== 'Pendiente' && !pelicula.fecha_vista && pelicula.updated) {
+                    datos.fecha_vista = pelicula.updated;
+                }
+                const guardado = await pb.collection(window.CONFIG.COLLECTION_NAME).update(pelicula.id, datos, { fields: 'id,directores,reparto' });
+                if (!('directores' in guardado)) { // la colección no tiene los campos
+                    sinCampos = true;
+                    break;
+                }
+                if (datos.fecha_vista) pelicula.fecha_vista = datos.fecha_vista;
+                creditosColeccion.set(pelicula.id, { directores: datos.directores, reparto: datos.reparto });
+            } catch (error) {
+                console.error(`Error al completar «${pelicula.titulo}»:`, error);
+                progresoCreditos.fallos++;
+            }
+            progresoCreditos.hechas++;
+            repintar();
+        }
+    };
+    await Promise.all(Array.from({ length: HILOS_COMPLETAR }, trabajar));
+
+    const { total, fallos } = progresoCreditos;
+    progresoCreditos = null;
+    if (sinCampos) {
+        estadoCreditos = 'sin-campos';
+        aviso('Faltan los campos «directores» y «reparto» en la colección de PocketBase.', 'error');
+    } else if (fallos > 0) {
+        aviso(`No se pudieron completar ${fallos} de ${total} películas. Puedes volver a intentarlo.`, 'error');
+    } else {
+        aviso('Dirección y reparto completados', 'ok');
+    }
+    pintarCreditosEstadisticas();
 }
 
 function cerrarEstadisticas() {
@@ -1589,7 +1930,13 @@ function renderEstadisticas() {
     ));
     cuerpo.appendChild(tarjetaMeses);
 
-    // 4. Películas de cada mes (más reciente primero)
+    // 4. Directores e intérpretes más vistos (se pinta aparte: sus datos llegan después)
+    const creditos = crearEl('section', 'creditos-stats');
+    creditos.id = 'statsCreditos';
+    cuerpo.appendChild(creditos);
+    pintarCreditosEstadisticas();
+
+    // 5. Películas de cada mes (más reciente primero)
     for (let mes = 12; mes >= 1; mes--) {
         const delMes = delAño.filter(v => v.mes === mes)
             .sort((a, b) => b.dia - a.dia || a.pelicula.titulo.localeCompare(b.pelicula.titulo));
